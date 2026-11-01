@@ -800,8 +800,11 @@ comparison with parser code since replaced).
    `cal/v013` cells.
 2. **v0.13b: done (D15).** Acts when told. The `feasible` wording's own
    verdict is reliable with the totals line printed; it was not run without it.
-3. **v0.14 (Track E, test split).** Assess, then plan: the `feasible` verdict
-   first (totals printed), then the plan (D15).
+3. **v0.14: pre-registered 2026-11-01 (`plan_v014.md`, tag `v0.14-prereg`).**
+   Stage A, a decoding check on the dev split (bfloat16 greedy against bfloat16
+   sampled, loops as the criterion; `plan.md` §6.4 instrument conditioning).
+   Stage B, verdict first on the test split: the `feasible` verdict in the same
+   generation, then the plan (D15). Outcomes go in as D16 and D17.
 4. Then a second model and replicates.
 
 Not done. Each would be a new version or a new study, never a change to v0.10.
