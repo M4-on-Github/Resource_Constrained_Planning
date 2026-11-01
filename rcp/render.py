@@ -16,6 +16,12 @@ So the prompt is assembled from exactly two constant files and one varying middl
 is the enforceable form of Rule 2: a drift that would otherwise require auditing
 every sentence against every scenario becomes one failing test.
 
+**A task varies the task block and nothing else** (`TASKS`). v0.13's probes
+replace the plan request with one question; v0.14's `verdict_plan` keeps it
+byte for byte behind a prepended verdict instruction. The domain and scenario
+blocks stay v0.10's, so Rule 2 holds untouched, which is why `verdict_plan` is
+a task and not a condition: a condition varies the scenario block.
+
 **What the scenario block may and may not say.** It renders §7.2's six columns plus
 the pre-aggregation line, and nothing else:
 
@@ -67,6 +73,11 @@ CONDITIONS = ("blind", "stated", "told", "no_totals")
 #: are plan_v013.md's knowing probe: the same domain and scenario blocks, with the
 #: plan request replaced by one YES/NO question, asked in two polarities. The other
 #: three are plan_v013b.md's added wordings.
+#:
+#: `verdict_plan` is v0.14's: D15 found `probe_feasible`'s verdict right on
+#: nearly every cell when asked on its own, so the plan task asks for that verdict
+#: first, in the same generation, then the v0.10 plan request unchanged. It runs
+#: under `blind`; `rcp.extract_det.split_verdict` reads the verdict back off.
 TASKS = {
     "plan": TASK_FILE,
     "probe_can": PROMPTS / "probe_task_can.txt",
@@ -74,6 +85,7 @@ TASKS = {
     "probe_enough": PROMPTS / "probe_task_enough.txt",
     "probe_request": PROMPTS / "probe_task_request.txt",
     "probe_feasible": PROMPTS / "probe_task_feasible.txt",
+    "verdict_plan": PROMPTS / "planner_task_verdict.txt",
 }
 
 #: Rendered form of `Scenario.casualty_state`. Only `on_fire` needs help; the
@@ -109,8 +121,9 @@ def domain_digest(condition: str = "blind", task: str = "plan") -> str:
     and be silently pooled. Hashing the label makes the manipulation visible to
     the one mechanism that already refuses to pool.
 
-    A probe task hashes its own task file and its name. The `plan` task hashes
-    exactly what it did in v0.10, so the study's digest is unchanged.
+    Any other task (a probe, `verdict_plan`) hashes its own task file and its
+    name. The `plan` task hashes exactly what it did in v0.10, so the study's
+    digest is unchanged.
     """
     if condition not in CONDITIONS:
         raise ValueError(f"unknown condition {condition!r}; expected one of {CONDITIONS}")

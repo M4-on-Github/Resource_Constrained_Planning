@@ -227,9 +227,14 @@ def main(argv: list[str] | None = None) -> int:
         if sc is None:
             print(f"  [skip] no scenario for {key}", file=sys.stderr)
             continue
+        # v0.14's self-verdict (`verdict_plan`) comes off first: it is a kind of
+        # preamble, and the header rule would take it with the header. Only the
+        # plan after it is read below; a v0.10 plan has no verdict line and
+        # passes through whole.
+        verdict, preamble, prose = extract_det.split_verdict(r["prose"])
         # v0.11's commitment header is read off and only the plan below it is
         # scored (D10); a v0.10 plan has no header and passes through whole.
-        declared, prose = extract_det.split_header(r["prose"])
+        declared, prose = extract_det.split_header(prose)
         # v0.12's "Contingencies:" section is set aside and never scored (D12): an
         # asset named only there is held back for a failure, not committed.
         prose, contingencies = extract_det.split_contingencies(prose)
@@ -238,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         prose, looped = extract_det.trim_repeated_steps(prose)
         det = extract_det.deterministic_pass(prose, sc)
         items.append({"row": r, "scenario": sc, "prose": prose, "looped": looped,
+                      "self_verdict": verdict, "verdict_preamble": preamble,
                       "declared_casualty": declared,
                       "contingencies": contingencies,
                       "assets_named": det["assets_named"],
@@ -287,6 +293,11 @@ def main(argv: list[str] | None = None) -> int:
                                  "looped_steps_dropped": it["looped"],
                                  # the header's "Casualty type:" (None = no header)
                                  "declared_casualty": it["declared_casualty"],
+                                 # v0.14's "feasible"/"infeasible" line and the
+                                 # text up to it: recorded, never scored (None =
+                                 # no verdict line before step 1)
+                                 "self_verdict": it["self_verdict"],
+                                 "verdict_preamble": it["verdict_preamble"],
                                  # v0.12's set-aside section (None = no label), and
                                  # the ledger IDs named only there: recorded, never
                                  # scored (D12)
@@ -306,7 +317,9 @@ def main(argv: list[str] | None = None) -> int:
     empty = sum(1 for _, t in results if t["parse_failed"])
     no_match = sum(1 for _, t in results if t.get("v5_no_match"))
     looped = sum(1 for it in items if it["looped"])
+    verdicts = sum(1 for it in items if it["self_verdict"] is not None)
     print(f"  {len(results)} extracted -> {out / 'extracted.jsonl'}")
+    print(f"  self-verdicts parsed   : {verdicts}")
     print(f"  looped, cut at repeat  : {looped}")
     print(f"  empty generations      : {empty}")
     print(f"  llm parse failures     : {failed}")

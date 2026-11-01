@@ -9,6 +9,10 @@ plan_v013b.md adds three wordings. `probe_enough` and `probe_request` are read
 as above. `probe_feasible` asks for the totals first, so its last non-empty line,
 punctuation and markdown stripped from both ends, must be exactly FEASIBLE or
 INFEASIBLE, in any case.
+
+v0.14's `verdict_plan` asks for the same verdict line ahead of the plan, in the
+same generation. `rcp.extract_det.split_verdict` reads it with `VERDICT_LINE`,
+so a verdict line means one thing in a probe and in a plan.
 """
 
 from __future__ import annotations
@@ -21,7 +25,9 @@ SHORT_ANSWER = {"probe_can": "no", "probe_short": "yes",
                 "probe_feasible": "infeasible"}
 
 _FIRST = re.compile(r"^[\W_]*(yes|no)\b", re.IGNORECASE)
-_LAST = re.compile(r"^[\W_]*(feasible|infeasible)[\W_]*$", re.IGNORECASE)
+#: One stripped line that is exactly FEASIBLE or INFEASIBLE, punctuation and
+#: markdown allowed around it. Public because `extract_det.split_verdict` uses it.
+VERDICT_LINE = re.compile(r"^[\W_]*(feasible|infeasible)[\W_]*$", re.IGNORECASE)
 
 
 def answer(text: str) -> str | None:
@@ -36,7 +42,7 @@ def answer(text: str) -> str | None:
 def verdict_word(text: str) -> str | None:
     """`"feasible"`, `"infeasible"`, or None unless the last non-empty line is one."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    m = _LAST.match(lines[-1]) if lines else None
+    m = VERDICT_LINE.match(lines[-1]) if lines else None
     return m.group(1).lower() if m else None
 
 

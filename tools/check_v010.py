@@ -41,7 +41,8 @@ def replay(cond: str, dest: pathlib.Path, scenarios: dict) -> int:
             row = json.loads(ln)
             t = row["trace"]
             key = f"{t['scenario_id']}/{t['arm']}"
-            _, prose = extract_det.split_header(gen[key]["prose"])
+            _, _, prose = extract_det.split_verdict(gen[key]["prose"])
+            _, prose = extract_det.split_header(prose)
             prose, _ = extract_det.split_contingencies(prose)
             prose, looped = extract_det.trim_repeated_steps(prose)
             meta = {"text": t["llm_raw"], "finish_reason": t["llm_finish_reason"],

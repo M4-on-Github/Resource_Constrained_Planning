@@ -58,8 +58,12 @@ def v010_plans() -> dict[str, dict]:
 
 
 def scored_text(prose: str) -> str:
-    """The plan as extraction scores it (header, contingencies, loops removed)."""
-    plan = ed.split_header(prose)[1]
+    """The plan as extraction scores it (verdict, header, contingencies, loops
+    removed), in `rcp.extract`'s order. No v0.10 or told plan has a verdict line,
+    so the sheets drawn before `split_verdict` existed are unchanged
+    (tests/test_extract.py checks the v0.10 plans)."""
+    plan = ed.split_verdict(prose)[2]
+    plan = ed.split_header(plan)[1]
     plan = ed.split_contingencies(plan)[0]
     return ed.trim_repeated_steps(plan)[0]
 

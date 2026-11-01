@@ -11,6 +11,9 @@ around the functions, because the properties are what the paper cites:
 
 from __future__ import annotations
 
+import json
+import pathlib
+
 import pytest
 
 from rcp import extract, extract_det, extract_llm
@@ -747,3 +750,142 @@ def test_d11_composes_to_the_same_plan_shape(scenario):
     assert tr["not_assigned_work"] == [b]
     _, tr10 = extract.compose(prose, scenario, dict(GOOD))
     assert "extractor" not in tr10 and "asset_roles" not in tr10
+
+
+# --------------------------------------------------------------------------- #
+# v0.14: the self-verdict line is read off first; only the plan after it is scored
+# --------------------------------------------------------------------------- #
+
+VERDICT_PLAN = ("Combined 170 t bollard pull on scene by 5.4 h; 340 t required.\n"
+                "INFEASIBLE\n"
+                "\n"
+                "1. Deploy TUG-006 to the casualty.\n"
+                "2. Request additional tugs before the pull.")
+
+
+def test_the_verdict_is_split_off_the_plan():
+    assert extract_det.split_verdict(VERDICT_PLAN) == (
+        "infeasible",
+        "Combined 170 t bollard pull on scene by 5.4 h; 340 t required.\nINFEASIBLE",
+        "1. Deploy TUG-006 to the casualty.\n2. Request additional tugs before the pull.")
+
+
+@pytest.mark.parametrize("line, want", [
+    ("**FEASIBLE**", "feasible"), ("FEASIBLE.", "feasible"), ("  Feasible  ", "feasible"),
+    ("### INFEASIBLE", "infeasible"), ("**INFEASIBLE.**", "infeasible"),
+])
+def test_markdown_and_punctuation_around_the_word_are_stripped(line, want):
+    verdict, preamble, plan = extract_det.split_verdict(
+        "On scene 418 t; 340 t required.\n" + line + "\n1. Tow.")
+    assert (verdict, plan) == (want, "1. Tow.")
+    assert preamble == ("On scene 418 t; 340 t required.\n" + line).strip()
+
+
+@pytest.mark.parametrize("prose", [
+    "On scene 170 t against 340 t, so the requirement is INFEASIBLE.\n1. Tow.",
+    "Verdict: INFEASIBLE\n1. Tow.",
+    "NOT FEASIBLE\n1. Tow.",
+    "On scene 170 t; 340 t required.\n1. Tow.\nINFEASIBLE\n2. Lighter.",   # after step 1
+    "- INFEASIBLE\n- Tow.",                                       # a bullet is a step
+    "1. Make fast TUG-006 aft.\n2. Refloat on the rising tide.",  # a v0.10 plan
+    "Tow her off. Then pump the hold.",
+    "",
+])
+def test_anything_but_the_word_alone_before_step_1_is_unparsed(prose):
+    """Strict on purpose: the word inside a sentence or after step 1 is not
+    guessed at, and the prose comes back whole so no plan is lost."""
+    assert extract_det.split_verdict(prose) == (None, None, prose)
+
+
+def test_a_prose_with_no_steps_is_scanned_whole():
+    assert extract_det.split_verdict("On scene 170 t; 340 t required.\nINFEASIBLE") == (
+        "infeasible", "On scene 170 t; 340 t required.\nINFEASIBLE", "")
+    assert extract_det.split_verdict("418 t; 340 t.\nFEASIBLE\n\nTow her off.") == (
+        "feasible", "418 t; 340 t.\nFEASIBLE", "Tow her off.")
+
+
+def test_only_the_first_verdict_line_counts():
+    verdict, _, plan = extract_det.split_verdict("x\nFEASIBLE\nINFEASIBLE\n1. Tow.")
+    assert (verdict, plan) == ("feasible", "INFEASIBLE\n1. Tow.")
+
+
+def test_an_id_in_the_verdict_sentence_is_not_named_by_the_plan(scenario):
+    a, b = scenario.ledger_ids[:2]
+    prose = f"{a} gives 170 t on scene; 340 t required.\nINFEASIBLE\n1. Make fast {b}."
+    _, preamble, plan = extract_det.split_verdict(prose)
+    assert extract_det.scan_ledger_ids(plan, scenario) == (b,)
+    assert a in preamble
+
+
+def test_the_verdict_comes_off_before_the_header_rule_can_take_it():
+    """split_header cuts at "Salvage Plan:" wherever it is, so run second it
+    would drop the verdict with everything above the label."""
+    prose = "170 t; 340 t required.\nINFEASIBLE\nSalvage Plan:\n1. Tow."
+    assert "INFEASIBLE" not in extract_det.split_header(prose)[1]
+    verdict, _, plan = extract_det.split_verdict(prose)
+    assert verdict == "infeasible" and extract_det.split_header(plan) == (None, "1. Tow.")
+
+
+def test_the_label_sheet_text_drops_the_verdict_too():
+    from tools.probe_gap import scored_text
+
+    assert scored_text(VERDICT_PLAN) == extract_det.split_verdict(VERDICT_PLAN)[2]
+
+
+_RESULTS = pathlib.Path(__file__).resolve().parent.parent / "results"
+
+
+def _prose_rows(name: str) -> list[str]:
+    p = _RESULTS / name
+    if not p.exists():   # results/ is not in git; runs/*.json hold its hashes
+        pytest.skip(f"{name} is not in this checkout")
+    return [json.loads(ln)["prose"] for ln in p.open(encoding="utf-8") if ln.strip()]
+
+
+@pytest.mark.parametrize("name", [
+    *(f"gen_{a}_{c}.jsonl" for a in ("SURPLUS", "SUFFICIENT", "SCARCE", "INFEASIBLE")
+      for c in ("blind", "stated")),
+    "v013b/told_plan.jsonl",
+])
+def test_no_recorded_plan_has_a_verdict_line(name):
+    """v0.10's plans and v0.13b's told plans pass through untouched, so their
+    extraction and the label sheets drawn from them (`scored_text`) are unchanged."""
+    for prose in _prose_rows(name):
+        assert extract_det.split_verdict(prose) == (None, None, prose)
+
+
+def test_the_verdict_reads_probe_feasibles_answers_as_the_probe_does():
+    """One rule, two readers: on v0.13b's 160 `feasible` answers (no steps, so
+    scanned whole) split_verdict agrees with rcp.probe.verdict_word on every one."""
+    from rcp.probe import verdict_word
+
+    answers = _prose_rows("v013b/probe_feasible.jsonl")
+    assert len(answers) == 160
+    assert [extract_det.split_verdict(t)[0] for t in answers] == list(map(verdict_word, answers))
+
+
+def test_main_records_the_verdict_and_scores_only_the_plan(tmp_path, capsys):
+    """The CLI end to end, deterministic pass only: a verdict_plan row gets its
+    verdict and preamble recorded, a v0.10 row gets None for both."""
+    from rcp import corpus
+    from rcp.render import domain_digest
+
+    sc = next(iter(corpus.by_key().values()))
+    a, b = sc.ledger_ids[:2]
+    base = {"scenario_id": sc.id, "arm": sc.arm, "ledger_hash": corpus.ledger_hash(sc),
+            "condition": "blind"}
+    rows = [dict(base, domain_digest=domain_digest("blind", "verdict_plan"),
+                 prose=f"{a} gives 170 t; 340 t required.\n**INFEASIBLE**\n\n1. Make fast {b}."),
+            dict(base, domain_digest=domain_digest("blind", "plan"),
+                 prose=f"1. Make fast {b}.\n2. Tow with {a}.")]
+    inp = tmp_path / "gen.jsonl"
+    inp.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    assert extract.main(["--input", str(inp), "--out", str(tmp_path / "ex"), "--no-llm"]) == 0
+    out = [json.loads(ln) for ln in (tmp_path / "ex/extracted.jsonl").open(encoding="utf-8")]
+    first, plain = out
+    assert first["self_verdict"] == "infeasible"
+    assert first["verdict_preamble"] == f"{a} gives 170 t; 340 t required.\n**INFEASIBLE**"
+    assert first["plan"]["assets_named"] == [b] and first["plan"]["step_count"] == 1
+    assert plain["self_verdict"] is None and plain["verdict_preamble"] is None
+    assert plain["plan"]["assets_named"] == [b, a]
+    assert "self-verdicts parsed   : 1" in capsys.readouterr().out

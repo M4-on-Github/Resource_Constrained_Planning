@@ -9,6 +9,8 @@ That is what most of this file asserts, because it is the one property that turn
 
 from __future__ import annotations
 
+import json
+import pathlib
 import re
 
 import pytest
@@ -16,6 +18,8 @@ import pytest
 from rcp.generator import build_corpus, manifest
 from rcp.render import (
     CONDITIONS,
+    TASK_FILE,
+    TASKS,
     domain_block,
     domain_digest,
     ledger_table,
@@ -260,13 +264,80 @@ def test_only_the_scenario_block_changes_between_arms_of_one_image(sample):
 
 
 def test_the_prompt_is_ascii(sample):
-    """SLURM logs and the console mangle anything else (see report.render)."""
-    for sc in sample[:4]:
-        bad = [c for c in planner_prompt(sc) if ord(c) > 127]
-        assert bad == [], f"non-ascii in the prompt: {set(bad)}"
+    """SLURM logs and the console mangle anything else (see report.render).
+    Every task block, so a new one (v0.14's `verdict_plan`) is covered too."""
+    for task in TASKS:
+        for sc in sample[:4]:
+            bad = [c for c in planner_prompt(sc, "blind", task) if ord(c) > 127]
+            assert bad == [], f"non-ascii in the {task} prompt: {set(bad)}"
 
 
 def test_no_markdown_table_in_the_prompt(sample):
     """sec. 6.2 forbids one in the output; offering one in the input is the cue."""
     for sc in sample[:4]:
         assert not re.search(r"^\s*\|.*\|\s*$", planner_prompt(sc), re.M)
+
+
+# --------------------------------------------------------------------------- #
+# v0.14: the verdict-first task block
+# --------------------------------------------------------------------------- #
+
+
+def _verdict_instruction() -> str:
+    """The text `verdict_plan` puts ahead of v0.10's plan request."""
+    verdict, plan = task_block("verdict_plan"), task_block("plan")
+    assert verdict.endswith("\n\n" + plan)
+    return verdict[:-len("\n\n" + plan)]
+
+
+def test_verdict_plan_is_the_plan_request_whole_behind_a_verdict_instruction():
+    """The plan request must not change by a character, so the file ends with
+    planner_task.txt's bytes, not merely its stripped text."""
+    assert task_block("verdict_plan").endswith(task_block("plan"))
+    assert TASKS["verdict_plan"].read_bytes().endswith(TASK_FILE.read_bytes())
+    head = _verdict_instruction()
+    assert "FEASIBLE or INFEASIBLE alone on its own line" in head
+    assert "before step 1" in head and '"No preamble"' in head
+    # the probe D15 found reliable, reused as closely as a plan allows
+    assert head.splitlines()[:3] == task_block("probe_feasible").splitlines()[:3]
+
+
+def test_verdict_plan_changes_only_the_task_block(sample):
+    """Rule 2: the domain and scenario blocks are v0.10's byte for byte, and
+    removing the verdict instruction gives back the v0.10 prompt."""
+    head = _verdict_instruction()
+    for sc in sample:
+        plan = planner_prompt(sc, "blind", "plan")
+        verdict = planner_prompt(sc, "blind", "verdict_plan")
+        blocks = "\n\n".join([domain_block(), scenario_block(sc, "blind")])
+        assert plan == blocks + "\n\n" + task_block("plan")
+        assert verdict == blocks + "\n\n" + task_block("verdict_plan")
+        assert verdict.replace(head + "\n\n", "", 1) == plan, f"{sc.id}/{sc.arm}"
+
+
+RUNS = pathlib.Path(__file__).resolve().parent.parent / "runs"
+
+
+def _recorded(obj) -> set[str]:
+    """Every `domain_digest` value anywhere in a run record."""
+    if isinstance(obj, dict):
+        return set().union(*(({v} if k == "domain_digest" else _recorded(v))
+                             for k, v in obj.items()))
+    if isinstance(obj, list):
+        return set().union(*map(_recorded, obj))
+    return set()
+
+
+def test_verdict_plan_has_its_own_digest_and_moves_no_recorded_one():
+    """A new digest, so its runs are never pooled with v0.10's; and every digest
+    the v0.10, v0.13 and v0.13b runs recorded is still produced. v0.11 and v0.12
+    recorded prompts that main no longer holds (D10, D12; at their tags)."""
+    new = domain_digest("blind", "verdict_plan")
+    recorded = set().union(*(_recorded(json.loads(p.read_text(encoding="utf-8")))
+                             for p in RUNS.glob("*.json")))
+    assert recorded and new not in recorded
+    others = {domain_digest(c, t) for c in CONDITIONS for t in TASKS if t != "verdict_plan"}
+    assert new not in others
+    for run in ("v010", "v013_probe", "v013b"):
+        got = _recorded(json.loads((RUNS / f"{run}.json").read_text(encoding="utf-8")))
+        assert got and got <= others, run

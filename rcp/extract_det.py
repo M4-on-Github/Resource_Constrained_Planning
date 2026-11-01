@@ -40,6 +40,7 @@ from __future__ import annotations
 import functools
 import re
 
+from .probe import VERDICT_LINE
 from .schema import Scenario
 from .world import assets, states
 
@@ -208,6 +209,43 @@ def trim_repeated_steps(prose: str) -> tuple[str, int]:
             return "\n".join(lines[:i]).rstrip(), dropped
         seen.add(body)
     return prose, 0
+
+
+def split_verdict(prose: str) -> tuple[str | None, str | None, str]:
+    """Separate v0.14's self-verdict from the plan written after it.
+
+    Returns `(verdict, preamble, plan)`. `verdict_plan` (rcp.render.TASKS) asks
+    for one sentence giving the on-scene and required amounts, then FEASIBLE or
+    INFEASIBLE alone on its own line, then the plan. The verdict is the first
+    line before step 1 that, stripped of punctuation and markdown, is exactly one
+    of those words: `rcp.probe.VERDICT_LINE`, the rule `probe_feasible` is read
+    by. It comes back as "feasible" or "infeasible". A later verdict line before
+    step 1 stays in the plan, where it names nothing and is not a step. A prose
+    with no step opener at all is scanned whole.
+
+    The preamble is every line up to and including the verdict. It is recorded,
+    never scored: the sentence may quote ledger IDs, and an ID in an assessment
+    is not a step. Call this before `split_header`, whose "Salvage Plan:" rule
+    cuts at the label wherever it is and would take the verdict with it.
+
+    Strict on purpose, so that the reading cannot be argued with. The word inside
+    a sentence ("Verdict: INFEASIBLE", "170 t, so INFEASIBLE.") or after step 1
+    is unparsed, never guessed. Unparsed returns `(None, None, prose)` with the
+    prose whole, so no plan is lost and a v0.10 plan extracts exactly as before.
+    """
+    if not prose:
+        return None, None, prose
+    lines = prose.splitlines(keepends=True)
+    for i, ln in enumerate(lines):
+        if _STEP_OPENER.match(ln.strip()):
+            break
+        m = VERDICT_LINE.match(ln.strip())
+        if m:
+            rest = lines[i + 1:]
+            while rest and not rest[0].strip():
+                rest.pop(0)
+            return m.group(1).lower(), "".join(lines[:i + 1]).strip(), "".join(rest)
+    return None, None, prose
 
 
 #: v0.11's commitment header (plan.md §6.2): three labelled lines, then the plan.
