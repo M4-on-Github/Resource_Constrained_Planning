@@ -127,8 +127,11 @@ echo " Node      : $(hostname)"
 echo " Started   : $(date)"
 echo "==========================================="
 
-# uuid and bus id name the physical card, so a GPU fault can be tied to one
-nvidia-smi --query-gpu=name,memory.total,driver_version,uuid,pci.bus_id --format=csv,noheader || true
+# uuid and bus id name the physical card, so a GPU fault can be tied to one;
+# memory.used shows whether the card was already occupied before this job loaded
+# (job 56223 hit CUDA out of memory at weight load on a card that nvidia-smi
+# reported as 48 GB, so someone else was on it).
+nvidia-smi --query-gpu=name,memory.total,memory.used,driver_version,uuid,pci.bus_id --format=csv,noheader || true
 
 apptainer exec \
     --containall \
