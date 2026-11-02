@@ -1,0 +1,54 @@
+{
+  "archive": "/data/mmyatmau/rcp_archive/v014_decode_rp",
+  "files": [
+    {
+      "bytes": 1097,
+      "lines": 1,
+      "path": "results/v014_decode/s_bf16_rp.env.jsonl",
+      "sha256": "2adbe5ccf67cdd081005f45f35694a29007756f845574fdc805ae4de5ff11071"
+    },
+    {
+      "bytes": 657566,
+      "lines": 200,
+      "path": "results/v014_decode/s_bf16_rp.jsonl",
+      "sha256": "6db24474604918806bb4f4725e0dbc0d8f4ea70f59ece4112fd384aa95a38b59"
+    }
+  ],
+  "frozen_utc": "2026-11-02T17:55:03+00:00",
+  "jobs": [
+    {
+      "arms": [
+        "SURPLUS"
+      ],
+      "condition": "blind",
+      "container_sha256": "9220e31a6d30a007a0dbdbff0a472aba86326c8aa37bbdfd5b458bed875b87af",
+      "corpus_sha256": "1154d352fd3306c520e2f6d4a47f9f83c67e7ed79b24acc950b8676f2a21e364",
+      "decoding": {
+        "do_sample": true,
+        "repetition_penalty": 1.05,
+        "temperature": 0.7,
+        "top_k": 20,
+        "top_p": 0.8
+      },
+      "domain_digest": "22e9bbd8233453c71516fc07c7a901dc2df6968103a1676208b443189f063a2e",
+      "draws": 5,
+      "dtype": "bfloat16",
+      "git_commit": "bc0a2560105b087a5d288b706d435ea94adb534c",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-23",
+      "max_tokens": 4096,
+      "record": "results/v014_decode/s_bf16_rp.env.jsonl",
+      "run_id": "slurm-56258",
+      "seed": 20261101,
+      "stage": "plan",
+      "task": "plan",
+      "time_utc": "2026-11-02T16:11:14+00:00",
+      "weights_sha256": "fc9166f3c99109dc3905ee8023c7deaa1d783467af6fd741b10b69c034b267f0"
+    }
+  ],
+  "name": "v014_decode_rp",
+  "purpose": "plan_v014.md Stage A2 (repetition penalty 1.05)",
+  "repo_commit_at_freeze": null,
+  "repo_dirty_at_freeze": null
+}

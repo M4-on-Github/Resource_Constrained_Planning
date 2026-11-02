@@ -1,0 +1,9 @@
+{
+  "dtype": "bfloat16",
+  "sample": true,
+  "draws": 5,
+  "seed": 20261101,
+  "repetition_penalty": 1.05,
+  "max_tokens": 4096,
+  "chosen": "S-bf16-rp"
+}

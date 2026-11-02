@@ -265,4 +265,14 @@ committed before `report` runs. Outcomes go to `docs/deviations.md` as D16
 Append-only and dated. Anything changed after the tag goes here, with what
 motivated it.
 
-*None yet.*
+- **2026-11-02, Stage A runs.** The first Stage A submission (SLURM 56223) died
+  at weight load with CUDA out of memory on `pleiades-0-17`; it wrote no rows,
+  and 56235 was submitted with that node excluded too. The run `v014_decode`
+  was frozen (§10) before the rule was applied, as §10 says; the rule picked
+  nothing, so A2 ran (SLURM 56258) and its two files were frozen as a second run,
+  `v014_decode_rp`, since a run is registered once. `decode-report` reads the
+  files, not the run record, so the analysis is unchanged. `jobs/plan_job.sh`
+  now logs the card's memory in use before loading (commit `c29ec1a`).
+- **2026-11-02, §5.2 pending.** The cut fired on 3/200 uncapped S-bf16 plans
+  and 1/200 uncapped S-bf16-rp plans. The two-consecutive-repeats trigger is to
+  be settled before Stage B is scored; the change will be dated here.

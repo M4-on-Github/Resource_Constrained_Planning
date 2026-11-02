@@ -758,6 +758,40 @@ assets.
 (Revised 2026-10-21 in a write-up check: post hoc added. The first reading said
 the verdict comes only from the printed totals line; that was not tested.)
 
+## D16. v0.14 Stage A: the decoding check (`plan_v014.md` §2A) — S-bf16-rp chosen (2026-11-02)
+
+Pre-registered at `v0.14-prereg`. SLURM 56235 (G-bf16 and S-bf16; 56223, the
+first submission, died at weight load with CUDA out of memory on
+`pleiades-0-17`, a card another process already held, and wrote no rows) and
+56258 (S-bf16-rp, Stage A2). Runs `v014_decode` (G-bf16 40 rows, S-bf16 200)
+and `v014_decode_rp` (S-bf16-rp 200; frozen under its own name because
+`v014_decode` was registered before A2 ran, see `plan_v014.md` §11).
+`tools/v014.py decode-report` -> `results/v014_decode/decode_report.txt`,
+`cal/v014/decoding.json`; `decode-check` rebuilds both. 40 dev images, SURPLUS,
+blind, v0.10's plan task, cap 4096; no extractor, no endpoint.
+
+- Halt checks (§5.1) pass for every file.
+- Loop / long rates, from the text alone: **G16** (v0.10's float16 greedy rows,
+  cap 2048) 37.5 % / 7.5 %; **G-bf16** 25.0 % / 2.5 %; **S-bf16** (5 seeded
+  draws, the checkpoint's sampling) 19.5 % / 2.0 %, by draw 12.5–25.0 %;
+  **S-bf16-rp** (the same with repetition penalty 1.05) 0.5 % / 1.0 %, by draw
+  0–2.5 %. Median tokens 1142 / 896 / 860.5 / 635; median steps 16 / 20 / 18 /
+  13; median conditional steps 3 / 2 / 2 / 2.
+- **Rule (§4):** G-bf16 and S-bf16 miss the 10 % loop bar; after A2, S-bf16-rp
+  meets both bars -> **chosen**: bfloat16, sampled at the checkpoint's
+  `generation_config.json` with repetition penalty 1.05, 5 draws per cell, seeds
+  20261101–20261105, cap 4096.
+- **The cut fires on uncapped sampled plans** (§5.2): 3/200 in S-bf16, 1/200 in
+  S-bf16-rp. Under greedy a repeated step meant a loop; under sampling one
+  repeat can end. The trigger (two consecutive repeats) is reconsidered before
+  Stage B is scored, and the change recorded here.
+
+Reading: the loops were the decoding, not the task. The checkpoint's own dtype
+and sampling halve them; a 1.05 penalty removes them, and the plans get shorter
+(median 635 tokens against 1142). Nothing here scores the endpoint, so the
+choice cannot have selected on it. Stage B waits on the human gate (§5.3):
+`cal/d14/read.csv` and `cal/v013/labels_human.csv` are not filled.
+
 ## Provenance: run registry and no-overwrite guards (2026-10-09)
 
 `results/` is gitignored, so until now the 880 v0.10 plans and every report
@@ -785,7 +819,8 @@ the repo, run in the container from the repo root:
 - `rcp.calibrate`: D11's scores, and `tools/flip_direction.py` their direction;
 - `tools/audit.py`: D10's hand reads (output only; the readings are above);
 - `tools/cited.py`: everything else, each line labelled with its entry.
-- `tools/probe_gap.py`: D13; `tools/d14.py`: D14; `tools/v013b.py`: D15.
+- `tools/probe_gap.py`: D13; `tools/d14.py`: D14; `tools/v013b.py`: D15;
+  `tools/v014.py decode-report`: D16.
 `tools/cases.py` draws the tex's case studies (seeded, rules fixed before reading).
 `tools/check_v010.py` replays the frozen v0.10 extraction byte for byte. Not
 re-derivable: D0–D5 (measured with the code of the time), job ids and crash
