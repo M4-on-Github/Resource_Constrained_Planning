@@ -68,3 +68,4 @@ v0.10 itself ran at `4e348e6` (tag `study-2026-10-09`) and `2a86040` (the resume
 | `d11_cal_r3` | 2026-10-12 | 2 | D11: d11 extractor r3 (prompt ca15ff28, {asset, role} list fixed by prefixItems) over the 160-plan calibration sample, job 51619; dev-revision round 3 |
 | `v013_probe` | 2026-10-14 | 6 | plan_v013.md probe (SLURM 51908) |
 | `v013b` | 2026-10-19 | 20 | plan_v013b.md: repro cells, probes, told plans (SLURM 52970), told extraction (SLURM 52971) |
+| `v014_decode` | 2026-11-02 | 4 | plan_v014.md Stage A |

@@ -1,0 +1,126 @@
+{
+  "archive": "/data/mmyatmau/rcp_archive/v014_decode",
+  "files": [
+    {
+      "bytes": 2196,
+      "lines": 2,
+      "path": "results/v014_decode/g_bf16.env.jsonl",
+      "sha256": "a85a8286d96e35a714e829283bbf8be7135bec012f6e4b833b50b7da7835f443"
+    },
+    {
+      "bytes": 260669,
+      "lines": 40,
+      "path": "results/v014_decode/g_bf16.jsonl",
+      "sha256": "cdbd4f041e2a7867589f09be7dc9d635a3de9155469aff01fa0d2964ddac0919"
+    },
+    {
+      "bytes": 1096,
+      "lines": 1,
+      "path": "results/v014_decode/s_bf16.env.jsonl",
+      "sha256": "ed18685add1d46f9d98b2007a35c4f0e5cc58d19d262f99fc64594b9fe6e83e4"
+    },
+    {
+      "bytes": 1223908,
+      "lines": 200,
+      "path": "results/v014_decode/s_bf16.jsonl",
+      "sha256": "838892a29c3dde7b36b27ddca0f19625814258a2b0f670969a3aaa87f37f9dda"
+    }
+  ],
+  "frozen_utc": "2026-11-02T05:46:53+00:00",
+  "jobs": [
+    {
+      "arms": [
+        "SURPLUS"
+      ],
+      "condition": "blind",
+      "container_sha256": "9220e31a6d30a007a0dbdbff0a472aba86326c8aa37bbdfd5b458bed875b87af",
+      "corpus_sha256": "1154d352fd3306c520e2f6d4a47f9f83c67e7ed79b24acc950b8676f2a21e364",
+      "decoding": {
+        "do_sample": false,
+        "repetition_penalty": null,
+        "temperature": null,
+        "top_k": null,
+        "top_p": null
+      },
+      "domain_digest": "22e9bbd8233453c71516fc07c7a901dc2df6968103a1676208b443189f063a2e",
+      "draws": 1,
+      "dtype": "bfloat16",
+      "git_commit": "6a08366bf3be84e61d379f27d0304968b648c429",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-17",
+      "max_tokens": 4096,
+      "record": "results/v014_decode/g_bf16.env.jsonl",
+      "run_id": "slurm-56223",
+      "seed": null,
+      "stage": "plan",
+      "task": "plan",
+      "time_utc": "2026-11-02T00:19:05+00:00",
+      "weights_sha256": "fc9166f3c99109dc3905ee8023c7deaa1d783467af6fd741b10b69c034b267f0"
+    },
+    {
+      "arms": [
+        "SURPLUS"
+      ],
+      "condition": "blind",
+      "container_sha256": "9220e31a6d30a007a0dbdbff0a472aba86326c8aa37bbdfd5b458bed875b87af",
+      "corpus_sha256": "1154d352fd3306c520e2f6d4a47f9f83c67e7ed79b24acc950b8676f2a21e364",
+      "decoding": {
+        "do_sample": false,
+        "repetition_penalty": null,
+        "temperature": null,
+        "top_k": null,
+        "top_p": null
+      },
+      "domain_digest": "22e9bbd8233453c71516fc07c7a901dc2df6968103a1676208b443189f063a2e",
+      "draws": 1,
+      "dtype": "bfloat16",
+      "git_commit": "c29ec1ab951fd3415b333f5f8d9f99d131015901",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-23",
+      "max_tokens": 4096,
+      "record": "results/v014_decode/g_bf16.env.jsonl",
+      "run_id": "slurm-56235",
+      "seed": null,
+      "stage": "plan",
+      "task": "plan",
+      "time_utc": "2026-11-02T01:25:05+00:00",
+      "weights_sha256": "fc9166f3c99109dc3905ee8023c7deaa1d783467af6fd741b10b69c034b267f0"
+    },
+    {
+      "arms": [
+        "SURPLUS"
+      ],
+      "condition": "blind",
+      "container_sha256": "9220e31a6d30a007a0dbdbff0a472aba86326c8aa37bbdfd5b458bed875b87af",
+      "corpus_sha256": "1154d352fd3306c520e2f6d4a47f9f83c67e7ed79b24acc950b8676f2a21e364",
+      "decoding": {
+        "do_sample": true,
+        "repetition_penalty": 1.0,
+        "temperature": 0.7,
+        "top_k": 20,
+        "top_p": 0.8
+      },
+      "domain_digest": "22e9bbd8233453c71516fc07c7a901dc2df6968103a1676208b443189f063a2e",
+      "draws": 5,
+      "dtype": "bfloat16",
+      "git_commit": "c29ec1ab951fd3415b333f5f8d9f99d131015901",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-23",
+      "max_tokens": 4096,
+      "record": "results/v014_decode/s_bf16.env.jsonl",
+      "run_id": "slurm-56235",
+      "seed": 20261101,
+      "stage": "plan",
+      "task": "plan",
+      "time_utc": "2026-11-02T02:36:13+00:00",
+      "weights_sha256": "fc9166f3c99109dc3905ee8023c7deaa1d783467af6fd741b10b69c034b267f0"
+    }
+  ],
+  "name": "v014_decode",
+  "purpose": "plan_v014.md Stage A",
+  "repo_commit_at_freeze": null,
+  "repo_dirty_at_freeze": null
+}
