@@ -1,0 +1,187 @@
+{
+  "archive": "/data/mmyatmau/rcp_archive/v014",
+  "files": [
+    {
+      "bytes": 2270,
+      "lines": 2,
+      "path": "results/v014/baseline_plan.env.jsonl",
+      "sha256": "20221ffa2a3463b00cf84e8d2e70851a54195775d254dc5062b00e8e57a6a126"
+    },
+    {
+      "bytes": 3715938,
+      "lines": 1400,
+      "path": "results/v014/baseline_plan.jsonl",
+      "sha256": "6cc4724969335bfd41372ec7420da0d250904683ae918fa8525fbafbbff8b32e"
+    },
+    {
+      "bytes": 888,
+      "lines": 1,
+      "path": "results/v014/ex_baseline_plan/env.jsonl",
+      "sha256": "8cf5d82fcc6217a90e87c626f9371118021f94ae11fff71e6207a7ce794b2f4d"
+    },
+    {
+      "bytes": 2412049,
+      "lines": 1400,
+      "path": "results/v014/ex_baseline_plan/extracted.jsonl",
+      "sha256": "da984ef184a4e96f1f5d8a4ef3c81264a8b282c8591f04577466583a6e559446"
+    },
+    {
+      "bytes": 887,
+      "lines": 1,
+      "path": "results/v014/ex_verdict_plan/env.jsonl",
+      "sha256": "9deccf1086f47acddfdf9fc360ba8a45ac1971c24976ef08b85d26a2c5ebed2a"
+    },
+    {
+      "bytes": 2314902,
+      "lines": 1400,
+      "path": "results/v014/ex_verdict_plan/extracted.jsonl",
+      "sha256": "0ba18b2a0a72de50db0cc125f2c74123403e15c6326a76c1a63f37d4057f4186"
+    },
+    {
+      "bytes": 1143,
+      "lines": 1,
+      "path": "results/v014/verdict_plan.env.jsonl",
+      "sha256": "985c1f34005a93735bf2cf09cf5cad0a52ac696bd95afe250bfa8cab0f914353"
+    },
+    {
+      "bytes": 2983389,
+      "lines": 1400,
+      "path": "results/v014/verdict_plan.jsonl",
+      "sha256": "3a765ce2ae6d15488260a0aba508765c02d6899868d3dd46792bfd5935313a3a"
+    }
+  ],
+  "frozen_utc": "2026-11-04T22:52:26+00:00",
+  "jobs": [
+    {
+      "arms": [
+        "SURPLUS",
+        "SUFFICIENT",
+        "SCARCE",
+        "INFEASIBLE"
+      ],
+      "condition": "blind",
+      "container_sha256": "9220e31a6d30a007a0dbdbff0a472aba86326c8aa37bbdfd5b458bed875b87af",
+      "corpus_sha256": "1154d352fd3306c520e2f6d4a47f9f83c67e7ed79b24acc950b8676f2a21e364",
+      "decoding": {
+        "do_sample": true,
+        "repetition_penalty": 1.05,
+        "temperature": 0.7,
+        "top_k": 20,
+        "top_p": 0.8
+      },
+      "domain_digest": "22e9bbd8233453c71516fc07c7a901dc2df6968103a1676208b443189f063a2e",
+      "draws": 5,
+      "dtype": "bfloat16",
+      "git_commit": "b781a1110cb33e06b4513eb359eb31c3b05f411c",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-23",
+      "max_tokens": 4096,
+      "record": "results/v014/baseline_plan.env.jsonl",
+      "run_id": "slurm-56662",
+      "seed": 20261101,
+      "stage": "plan",
+      "task": "plan",
+      "time_utc": "2026-11-04T04:40:22+00:00",
+      "weights_sha256": "fc9166f3c99109dc3905ee8023c7deaa1d783467af6fd741b10b69c034b267f0"
+    },
+    {
+      "arms": [
+        "SURPLUS",
+        "SUFFICIENT",
+        "SCARCE",
+        "INFEASIBLE"
+      ],
+      "condition": "blind",
+      "container_sha256": "9220e31a6d30a007a0dbdbff0a472aba86326c8aa37bbdfd5b458bed875b87af",
+      "corpus_sha256": "1154d352fd3306c520e2f6d4a47f9f83c67e7ed79b24acc950b8676f2a21e364",
+      "decoding": {
+        "do_sample": true,
+        "repetition_penalty": 1.05,
+        "temperature": 0.7,
+        "top_k": 20,
+        "top_p": 0.8
+      },
+      "domain_digest": "22e9bbd8233453c71516fc07c7a901dc2df6968103a1676208b443189f063a2e",
+      "draws": 5,
+      "dtype": "bfloat16",
+      "git_commit": "b781a1110cb33e06b4513eb359eb31c3b05f411c",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-23",
+      "max_tokens": 4096,
+      "record": "results/v014/baseline_plan.env.jsonl",
+      "run_id": "slurm-56753",
+      "seed": 20261101,
+      "stage": "plan",
+      "task": "plan",
+      "time_utc": "2026-11-04T13:03:39+00:00",
+      "weights_sha256": "fc9166f3c99109dc3905ee8023c7deaa1d783467af6fd741b10b69c034b267f0"
+    },
+    {
+      "container_sha256": "856149e58cc76ac14a67876b67f56d3a3a3c85b27a5f5ad2c122864a56e5687a",
+      "git_commit": "b781a1110cb33e06b4513eb359eb31c3b05f411c",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-17",
+      "input": "results/v014/baseline_plan.jsonl",
+      "max_tokens": 768,
+      "record": "results/v014/ex_baseline_plan/env.jsonl",
+      "run_id": "slurm-56798",
+      "stage": "extract",
+      "time_utc": "2026-11-04T22:51:02+00:00",
+      "weights_sha256": "676057b9b569b43f547be020d86c37202f94523acdd72def14b0cc4007fa6bd7"
+    },
+    {
+      "container_sha256": "856149e58cc76ac14a67876b67f56d3a3a3c85b27a5f5ad2c122864a56e5687a",
+      "git_commit": "b781a1110cb33e06b4513eb359eb31c3b05f411c",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-23",
+      "input": "results/v014/verdict_plan.jsonl",
+      "max_tokens": 768,
+      "record": "results/v014/ex_verdict_plan/env.jsonl",
+      "run_id": "slurm-56794",
+      "stage": "extract",
+      "time_utc": "2026-11-04T22:07:44+00:00",
+      "weights_sha256": "676057b9b569b43f547be020d86c37202f94523acdd72def14b0cc4007fa6bd7"
+    },
+    {
+      "arms": [
+        "SURPLUS",
+        "SUFFICIENT",
+        "SCARCE",
+        "INFEASIBLE"
+      ],
+      "condition": "blind",
+      "container_sha256": "9220e31a6d30a007a0dbdbff0a472aba86326c8aa37bbdfd5b458bed875b87af",
+      "corpus_sha256": "1154d352fd3306c520e2f6d4a47f9f83c67e7ed79b24acc950b8676f2a21e364",
+      "decoding": {
+        "do_sample": true,
+        "repetition_penalty": 1.05,
+        "temperature": 0.7,
+        "top_k": 20,
+        "top_p": 0.8
+      },
+      "domain_digest": "fdcd57b39568d5e6f91233e3ecc6917f22f1df5814ee78720dc51e3b232eb48d",
+      "draws": 5,
+      "dtype": "bfloat16",
+      "git_commit": "b781a1110cb33e06b4513eb359eb31c3b05f411c",
+      "git_dirty": "no",
+      "gpu": "NVIDIA RTX 6000 Ada Generation",
+      "host": "pleiades-0-23",
+      "max_tokens": 4096,
+      "record": "results/v014/verdict_plan.env.jsonl",
+      "run_id": "slurm-56753",
+      "seed": 20261101,
+      "stage": "plan",
+      "task": "verdict_plan",
+      "time_utc": "2026-11-04T14:18:28+00:00",
+      "weights_sha256": "fc9166f3c99109dc3905ee8023c7deaa1d783467af6fd741b10b69c034b267f0"
+    }
+  ],
+  "name": "v014",
+  "purpose": "plan_v014.md Stage B",
+  "repo_commit_at_freeze": null,
+  "repo_dirty_at_freeze": null
+}

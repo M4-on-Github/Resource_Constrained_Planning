@@ -70,3 +70,4 @@ v0.10 itself ran at `4e348e6` (tag `study-2026-10-09`) and `2a86040` (the resume
 | `v013b` | 2026-10-19 | 20 | plan_v013b.md: repro cells, probes, told plans (SLURM 52970), told extraction (SLURM 52971) |
 | `v014_decode` | 2026-11-02 | 4 | plan_v014.md Stage A |
 | `v014_decode_rp` | 2026-11-02 | 2 | plan_v014.md Stage A2 (repetition penalty 1.05) |
+| `v014` | 2026-11-04 | 8 | plan_v014.md Stage B |
