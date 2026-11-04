@@ -276,3 +276,11 @@ motivated it.
 - **2026-11-02, §5.2 pending.** The cut fired on 3/200 uncapped S-bf16 plans
   and 1/200 uncapped S-bf16-rp plans. The two-consecutive-repeats trigger is to
   be settled before Stage B is scored; the change will be dated here.
+- **2026-11-03, §5.3 human gate deferred.** Stage B will be submitted without
+  `cal/d14/read.csv` (the 40-plan blind read) and `cal/v013/labels_human.csv`
+  (the 72 hand ESCALATE labels). Reason, from the author: no time for the human
+  review at present. Consequence: every label under the Stage B result is a
+  model label (A and B), as in v0.13 and v0.13b, and the §9 limits apply
+  unchanged. Both files stay on the open-items list (`docs/deviations.md`) and
+  are to be filled afterwards; the read is never used for tuning, so doing it
+  later does not change what Stage B may do, only what its labels rest on.
