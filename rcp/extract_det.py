@@ -183,8 +183,17 @@ def _step_body(line: str) -> str:
     return re.sub(r"\s+", " ", _STEP_OPENER.sub("", line)).strip().lower()
 
 
-def trim_repeated_steps(prose: str) -> tuple[str, int]:
-    """Cut a plan at its first step that repeats an earlier one word for word.
+#: The loop cut's triggers. "first" is D9's rule, under which v0.10 was scored:
+#: cut at the first step that repeats an earlier one. "consecutive" is
+#: plan_v014.md's §5.2 rule for sampled plans: cut at the first repeated step
+#: that is immediately followed by another repeated step. A greedy loop
+#: satisfies both; a sampled plan that restates one step and moves on
+#: satisfies only the first. v0.10's replay (tools/check_v010.py) runs "first".
+LOOP_CUT_TRIGGERS = ("first", "consecutive")
+
+
+def trim_repeated_steps(prose: str, trigger: str = "first") -> tuple[str, int]:
+    """Cut a plan at the step where a loop starts, as `trigger` defines it.
 
     Greedy decoding loops: once a step has been written twice the same step is the
     likeliest continuation, and the plan runs to the token cap reprinting it with a
@@ -193,20 +202,39 @@ def trim_repeated_steps(prose: str) -> tuple[str, int]:
     stop-on-repeat rule at generation time would have produced, so it is applied
     here rather than by regenerating. Returns the kept prose and the number of
     marker-led lines dropped (0 = untouched). Unmarked prose is never cut.
+
+    `trigger="first"` (D9, the default) cuts at the first step whose text
+    (number, case and spacing ignored) repeats an earlier step. Under sampling
+    a plan can repeat one step by chance and then continue, and that rule
+    throws the continuation away (plan_v014.md §5.2, D16: 4 of 400 sampled
+    plans). `trigger="consecutive"` cuts at the first repeated step whose next
+    marker-led step also repeats an earlier one; a loop always does, a single
+    restatement does not. A repeated step that is the plan's last marker-led
+    line is not a cut under it.
     """
+    if trigger not in LOOP_CUT_TRIGGERS:
+        raise ValueError(f"loop cut trigger {trigger!r}: want one of {LOOP_CUT_TRIGGERS}")
     if not prose:
         return prose, 0
     lines = prose.splitlines()
-    seen = set()
+    # (line index, body) of every marker-led step with a body, in order
+    steps = []
     for i, ln in enumerate(lines):
-        if not _STEP_OPENER.match(ln.strip()):
-            continue
-        body = _step_body(ln.strip())
-        if not body:
-            continue
+        s = ln.strip()
+        if _STEP_OPENER.match(s):
+            body = _step_body(s)
+            if body:
+                steps.append((i, body))
+    seen = set()
+    for n, (i, body) in enumerate(steps):
         if body in seen:
-            dropped = sum(1 for x in lines[i:] if _STEP_OPENER.match(x.strip()))
-            return "\n".join(lines[:i]).rstrip(), dropped
+            if trigger == "first":
+                cut = True
+            else:  # consecutive: the next step must repeat too
+                cut = n + 1 < len(steps) and steps[n + 1][1] in seen | {body}
+            if cut:
+                dropped = sum(1 for x in lines[i:] if _STEP_OPENER.match(x.strip()))
+                return "\n".join(lines[:i]).rstrip(), dropped
         seen.add(body)
     return prose, 0
 

@@ -187,6 +187,9 @@ def main(argv: list[str] | None = None) -> int:
                     default="v010",
                     help="LLM question set: v010 (the study's) or d11 (per-asset "
                          "roles, D11's candidate)")
+    ap.add_argument("--loop-cut", choices=extract_det.LOOP_CUT_TRIGGERS, default="first",
+                    help="where a repeating plan is cut before scoring: 'first' = D9's rule"
+                         " (v0.10); 'consecutive' = plan_v014.md sec. 5.2, for sampled plans")
     ap.add_argument("--no-llm", action="store_true",
                     help="deterministic pass only; no GPU, no model")
     ap.add_argument("--limit", type=int, default=None)
@@ -240,7 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         prose, contingencies = extract_det.split_contingencies(prose)
         # A greedy loop is cut at its first repeated step before anything reads
         # the plan (D9); both the deterministic pass and the model see the cut.
-        prose, looped = extract_det.trim_repeated_steps(prose)
+        # --loop-cut consecutive (plan_v014.md sec. 5.2) waits for two repeats.
+        prose, looped = extract_det.trim_repeated_steps(prose, args.loop_cut)
         det = extract_det.deterministic_pass(prose, sc)
         items.append({"row": r, "scenario": sc, "prose": prose, "looped": looped,
                       "self_verdict": verdict, "verdict_preamble": preamble,
@@ -269,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
             args.model_dir, stage="extract", input=str(args.input),
             max_tokens=backends.DEFAULT_MAX_TOKENS,
             retry_max_tokens=backends.RETRY_MAX_TOKENS,
-            extractor=args.extractor,
+            extractor=args.extractor, loop_cut=args.loop_cut,
             system_prompt_sha256=hashlib.sha256(
                 extract_llm.system_prompt(args.extractor).encode()).hexdigest()))
     with (out / "extracted.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
@@ -291,6 +295,8 @@ def main(argv: list[str] | None = None) -> int:
                                  "n_tokens": it["row"].get("n_tokens"),
                                  # steps dropped by trim_repeated_steps; 0 = untouched
                                  "looped_steps_dropped": it["looped"],
+                                 # the trigger that cut them (--loop-cut)
+                                 "loop_cut": args.loop_cut,
                                  # the header's "Casualty type:" (None = no header)
                                  "declared_casualty": it["declared_casualty"],
                                  # v0.14's "feasible"/"infeasible" line and the

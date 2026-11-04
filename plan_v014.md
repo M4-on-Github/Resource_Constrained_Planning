@@ -284,3 +284,20 @@ motivated it.
   unchanged. Both files stay on the open-items list (`docs/deviations.md`) and
   are to be filled afterwards; the read is never used for tuning, so doing it
   later does not change what Stage B may do, only what its labels rest on.
+- **2026-11-03, §5.2 settled: Stage B's loop cut is two consecutive repeats.**
+  `rcp.extract --loop-cut consecutive` (`extract_det.trim_repeated_steps(prose,
+  "consecutive")`) cuts at the first repeated step whose next marker-led step
+  also repeats; a repeated step that ends the plan is not a cut. The default
+  stays D9's `first`, so v0.10 is untouched. Two checks, kept apart:
+  (1) `tools/check_v010.py` under the default: both v0.10 extractions replay
+  with 0 diffs and both reports byte for byte; `v014.py decode-check` still
+  reproduces Stage A's decision, which stands under D9's trigger.
+  (2) `tools/v014.py cut-check` (`results/v014_cut/cut_check.txt`, written
+  once, then compared): on Stage A's 480 rows the new trigger removes every
+  uncapped cut (G-bf16 1 → 0, S-bf16 3 → 0, S-bf16-rp 1 → 0) and leaves the
+  chosen setting's counts unchanged (S-bf16-rp: 1 loop, 2 long). In S-bf16 two
+  capped plans whose only repeat is their last step move from `loop` to `long`
+  (39 → 37), and in 17 looping plans the cut lands later and keeps more steps.
+  Stage B: `tools/v014.py report` halts unless every extraction row carries
+  `loop_cut: consecutive`; the extraction jobs are therefore
+  `sbatch jobs/extract_job.sh results/v014/<cond>_plan.jsonl results/v014/ex_<cond>_plan glm4_32b v010 consecutive`.

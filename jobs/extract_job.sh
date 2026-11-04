@@ -33,7 +33,7 @@
 
 set -euo pipefail
 
-INPUT="${1:?Usage: sbatch jobs/extract_job.sh INPUT_JSONL [OUT_DIR] [MODEL_KEY] [EXTRACTOR]}"
+INPUT="${1:?Usage: sbatch jobs/extract_job.sh INPUT_JSONL [OUT_DIR] [MODEL_KEY] [EXTRACTOR] [LOOP_CUT]}"
 # Defaults to a sibling of the input, named after it: results/gen_blind.jsonl ->
 # results/ex_gen_blind/. Derived rather than required because the pairing is the
 # thing that matters -- rcp.compare takes two extraction directories, and the one
@@ -42,6 +42,8 @@ INPUT="${1:?Usage: sbatch jobs/extract_job.sh INPUT_JSONL [OUT_DIR] [MODEL_KEY] 
 OUT_DIR="${2:-$(dirname "$INPUT")/ex_$(basename "$INPUT" .jsonl)}"
 MODEL="${3:-glm4_32b}"
 EXTRACTOR="${4:-v010}"
+# first = D9's cut (v0.10); consecutive = plan_v014.md sec. 5.2, Stage B's (sampled plans)
+LOOP_CUT="${5:-first}"
 
 REPO="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 # Every user-writable path lives under /data/$USER; /data/shared is read-only.
@@ -84,6 +86,7 @@ echo " RCP extraction (plan.md sec. 6.3)"
 echo " Model     : $MODEL"
 echo " Model dir : $MODEL_DIR"
 echo " Extractor : $EXTRACTOR"
+echo " Loop cut  : $LOOP_CUT"
 echo " Input     : $INPUT"
 echo " Output    : $OUT_DIR/extracted.jsonl"
 echo " Container : $SIF ($SIF_SHA)"
@@ -120,7 +123,8 @@ apptainer exec \
         --model-dir "$MODEL_DIR" \
         --input     "$INPUT" \
         --out       "$OUT_DIR" \
-        --extractor "$EXTRACTOR"
+        --extractor "$EXTRACTOR" \
+        --loop-cut  "$LOOP_CUT"
 
 EXIT_CODE=$?
 echo "==========================================="

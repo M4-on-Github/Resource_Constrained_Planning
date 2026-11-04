@@ -792,6 +792,14 @@ and sampling halve them; a 1.05 penalty removes them, and the plans get shorter
 choice cannot have selected on it. Stage B waits on the human gate (§5.3):
 `cal/d14/read.csv` and `cal/v013/labels_human.csv` are not filled.
 
+*Addendum, 2026-11-03 (plan_v014.md §5.2, §11).* The cut's trigger for sampled
+plans is now two consecutive repeats, behind `rcp.extract --loop-cut consecutive`;
+D9's `first` stays the default and v0.10 replays unchanged (`tools/check_v010.py`).
+On Stage A's rows the new trigger removes all four uncapped cuts and leaves the
+chosen setting's loop and long counts as they were (`tools/v014.py cut-check`,
+`results/v014_cut/cut_check.txt`). The §5.3 human gate is deferred, recorded in
+plan_v014.md §11 with the reason. Stage B goes ahead under both.
+
 ## Provenance: run registry and no-overwrite guards (2026-10-09)
 
 `results/` is gitignored, so until now the 880 v0.10 plans and every report

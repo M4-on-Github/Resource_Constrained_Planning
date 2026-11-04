@@ -470,6 +470,49 @@ def test_unmarked_prose_is_never_cut():
     assert extract_det.trim_repeated_steps(prose) == (prose, 0)
 
 
+# plan_v014.md sec. 5.2: under sampling the cut waits for two consecutive repeats
+
+LOOP = ("1. Deploy TUG-022 to the scene.\n"
+        "2. Deploy TUG-006 to the scene.\n"
+        "3. Deploy TUG-022 to the scene.\n"
+        "4. Deploy TUG-006 to the scene.\n"
+        "5. Deploy TUG-022 to")
+RESTATED = ("1. Monitor the tide.\n"
+            "2. Deploy TUG-022.\n"
+            "3. Monitor the tide.\n"
+            "4. Refloat on the rising tide.\n"
+            "5. Tow to port.")
+
+
+def test_consecutive_cuts_a_loop_where_first_does():
+    assert (extract_det.trim_repeated_steps(LOOP, "consecutive")
+            == extract_det.trim_repeated_steps(LOOP, "first")
+            == ("1. Deploy TUG-022 to the scene.\n2. Deploy TUG-006 to the scene.", 3))
+
+
+def test_consecutive_leaves_a_single_restated_step_alone():
+    assert extract_det.trim_repeated_steps(RESTATED, "first") == (
+        "1. Monitor the tide.\n2. Deploy TUG-022.", 3)
+    assert extract_det.trim_repeated_steps(RESTATED, "consecutive") == (RESTATED, 0)
+
+
+def test_consecutive_cuts_a_one_step_loop():
+    prose = "1. Refloat.\n2. Monitor the tide.\n3. Monitor the tide.\n4. Monitor the tide."
+    assert extract_det.trim_repeated_steps(prose, "consecutive") == ("1. Refloat.\n2. Monitor the tide.", 2)
+
+
+def test_consecutive_does_not_cut_at_a_repeat_that_ends_the_plan():
+    prose = "1. Refloat.\n2. Monitor the tide.\n3. Tow to port.\n4. Monitor the tide."
+    assert extract_det.trim_repeated_steps(prose, "consecutive") == (prose, 0)
+    assert extract_det.trim_repeated_steps(prose, "first") == ("1. Refloat.\n2. Monitor the tide.\n3. Tow to port.", 1)
+
+
+def test_the_default_trigger_is_d9s_and_unknown_triggers_are_refused():
+    assert extract_det.trim_repeated_steps(LOOP) == extract_det.trim_repeated_steps(LOOP, "first")
+    with pytest.raises(ValueError):
+        extract_det.trim_repeated_steps(LOOP, "twice")
+
+
 # --------------------------------------------------------------------------- #
 # D10: the v0.11 commitment header is read off; only the plan is scored
 # --------------------------------------------------------------------------- #

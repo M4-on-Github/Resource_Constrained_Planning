@@ -5,6 +5,8 @@
     python3 tools/v014.py decode-report  # Stage A: results/v014_decode/decode_report.txt and
                                          #   cal/v014/decoding.json (each written once)
     python3 tools/v014.py decode-check   # rebuild both, compare byte for byte
+    python3 tools/v014.py cut-check      # sec. 5.2: Stage A's rows under D9's cut and Stage B's,
+                                         #   results/v014_cut/cut_check.txt (written once, then compared)
     python3 tools/v014.py flags [JSON]   # rcp.infer's flags for cal/v014/decoding.json
     python3 tools/v014.py sheet          # cal/v014/: ESCALATE sheet, draw 1 of both (once)
     python3 tools/v014.py report         # Stage B: results/v014/report.txt (written once)
@@ -255,17 +257,27 @@ def power() -> int:
 # --------------------------------------------------------------------------- #
 
 
-def trimmed(prose: str) -> tuple:
+#: Stage B's loop cut (plan_v014.md sec. 5.2, settled 2026-11-03 after Stage A found
+#: D9's trigger over-firing on 4 of 400 sampled plans): two consecutive repeats.
+#: Stage A was decided under D9's trigger and `decode-check` keeps it; `cut-check`
+#: shows what the change does to Stage A's rows. Stage B's extraction must have
+#: run with `--loop-cut consecutive` (a `report` halt, in `join`).
+STAGE_B_LOOP_CUT = "consecutive"
+CUT_OUT = REPO / "results/v014_cut"
+
+
+def trimmed(prose: str, trigger: str = "first") -> tuple:
     """`rcp.extract`'s cuts, in its order: the verdict line, the header, the
-    contingencies, then repeated steps. Returns the plan extraction scores and
-    the steps the last cut dropped; the text is `probe_gap.scored_text`'s."""
+    contingencies, then repeated steps (under `trigger`). Returns the plan
+    extraction scores and the steps the last cut dropped; the text is
+    `probe_gap.scored_text`'s."""
     plan = ed.split_verdict(prose)[2]
     plan = ed.split_header(plan)[1]
     plan = ed.split_contingencies(plan)[0]
-    return ed.trim_repeated_steps(plan)
+    return ed.trim_repeated_steps(plan, trigger)
 
 
-def classify(prose: str, truncated: bool) -> dict:
+def classify(prose: str, truncated: bool, trigger: str = "first") -> dict:
     """One generation, read from its prose alone: no extractor, no endpoint.
 
     `loop` is D9's case: a repeated step, and the plan ran to the cap.
@@ -275,7 +287,7 @@ def classify(prose: str, truncated: bool) -> dict:
     rest of a finished plan, so this counts how often the rule over-fires.
     `long` reached the cap without repeating a step. `empty` has no steps.
     """
-    plan, dropped = trimmed(prose)
+    plan, dropped = trimmed(prose, trigger)
     steps = ed.segment_steps(plan)
     return {"loop": dropped > 0 and truncated, "cut_uncapped": dropped > 0 and not truncated,
             "long": truncated and dropped == 0, "empty": not steps,
@@ -495,6 +507,55 @@ def decode_report() -> int:
     return 0
 
 
+def build_cut_check(got: dict) -> list:
+    """The sec. 5.2 check, separate from Stage A's decision: every Stage A row
+    classified under D9's trigger and under Stage B's, side by side, and the
+    rows whose class changes. The change is meant to remove `cut, uncapped`
+    (a finished sampled plan cut at a chance repeat) and leave `loop` alone."""
+    title = "RCP v0.14 sec. 5.2: the loop cut under sampling (plan_v014.md)"
+    L = [title, "=" * len(title),
+         "Stage A's rows (results/v014_decode, runs v014_decode and v014_decode_rp; G16 = v0.10's"
+         " frozen rows), classified from the prose alone under each trigger. Stage A's decision"
+         " (decode_report.txt) stands under D9's trigger; Stage B is scored under 'consecutive'.",
+         "", f"  {'condition':<12}{'rows':>6}" + "".join(f"{h:>16}" for h in
+             ("trigger", "loop", "cut, uncapped", "long", "empty"))]
+    kinds = ("loop", "cut_uncapped", "long", "empty")
+    changed = []
+    for name, _ in STAGE_A:
+        if name not in got:
+            continue
+        rs = got[name]
+        for trig in ed.LOOP_CUT_TRIGGERS:
+            cls = [classify(r["prose"], bool(r["truncated"]), trig) for r in rs]
+            L.append(f"  {name:<12}{len(rs):>6}{trig:>16}"
+                     + "".join(f"{sum(c[k] for c in cls):>16}" for k in kinds))
+        for r in rs:
+            a = classify(r["prose"], bool(r["truncated"]), "first")
+            b = classify(r["prose"], bool(r["truncated"]), STAGE_B_LOOP_CUT)
+            ka = [k for k in kinds if a[k]] or ["-"]
+            kb = [k for k in kinds if b[k]] or ["-"]
+            if ka != kb or a["steps"] != b["steps"]:
+                changed.append(f"  {name:<12}{r['scenario_id']}/{r['arm']} draw {r.get('draw', 1)}:"
+                               f" {'+'.join(ka)}, {a['steps']} steps -> {'+'.join(kb)}, {b['steps']} steps")
+    L += ["", f"Rows whose class or step count changes ({len(changed)}):"] + (changed or ["  none"])
+    return L
+
+
+def cut_check() -> int:
+    """Write results/v014_cut/cut_check.txt once; afterwards compare byte for byte."""
+    dest = CUT_OUT / "cut_check.txt"
+    text = "\n".join(build_cut_check(stage_a_rows())) + "\n"
+    print(text, end="")
+    if dest.exists():
+        same = dest.read_text(encoding="utf-8") == text
+        print(f"  {rel(dest)} {'reproduces byte for byte' if same else 'DIFFERS'}")
+        return 0 if same else 1
+    CUT_OUT.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text, encoding="utf-8")
+    print(f"  -> {rel(dest)}")
+    return 0
+
+
 def decode_check() -> int:
     dest = A_OUT / "decode_report.txt"
     if not (dest.exists() and DECODING.exists()):
@@ -584,13 +645,13 @@ def join(gen: list, ex: list) -> list:
     if len(gen) != len(ex):
         raise ValueError(f"{len(gen)} generations, {len(ex)} extractions")
     for n, (g, e) in enumerate(zip(gen, ex), 1):
-        plan, dropped = trimmed(g["prose"])
+        plan, dropped = trimmed(g["prose"], STAGE_B_LOOP_CUT)
         mine = (key(g), g.get("domain_digest"), g.get("n_tokens"), g.get("truncated"),
                 g.get("ledger_hash"), g.get("run_id"), dropped, ed.word_count(plan),
-                ed.split_verdict(g["prose"])[0])
+                ed.split_verdict(g["prose"])[0], STAGE_B_LOOP_CUT)
         theirs = (key(e["plan"]), e.get("domain_digest"), e.get("n_tokens"), e.get("truncated"),
                   e.get("ledger_hash"), e.get("run_id"), e.get("looped_steps_dropped"),
-                  e["plan"].get("word_count"), e.get("self_verdict"))
+                  e["plan"].get("word_count"), e.get("self_verdict"), e.get("loop_cut"))
         if mine != theirs:
             raise ValueError(f"row {n}: the extraction of {theirs[0]} is not that of draw "
                              f"{g.get('draw', 1)} of {mine[0]}")
@@ -974,7 +1035,7 @@ def main(argv=None) -> int:
     if cmd == "flags":
         return print_flags(argv[1:])
     cmds = {"prepare": prepare, "power": power, "decode-report": decode_report,
-            "decode-check": decode_check, "sheet": sheet, "report": report,
+            "decode-check": decode_check, "cut-check": cut_check, "sheet": sheet, "report": report,
             "check": check, "posthoc": posthoc}
     if cmd not in cmds:
         sys.exit(__doc__)

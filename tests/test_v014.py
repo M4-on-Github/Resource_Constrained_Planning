@@ -286,12 +286,13 @@ def test_stage_b_halts_on_a_dev_image_and_on_another_digest():
 
 def _extracted(g):
     """The fields rcp.extract writes for a generation row that `join` compares."""
-    plan, dropped = trimmed(g["prose"])
+    plan, dropped = trimmed(g["prose"], v014.STAGE_B_LOOP_CUT)
     return {"plan": {"scenario_id": g["scenario_id"], "arm": g["arm"],
                      "word_count": word_count(plan), "escalate": False},
             "domain_digest": g["domain_digest"], "n_tokens": g["n_tokens"],
             "truncated": g["truncated"], "ledger_hash": g["ledger_hash"], "run_id": g["run_id"],
-            "looped_steps_dropped": dropped, "self_verdict": split_verdict(g["prose"])[0]}
+            "looped_steps_dropped": dropped, "self_verdict": split_verdict(g["prose"])[0],
+            "loop_cut": v014.STAGE_B_LOOP_CUT}
 
 
 def test_extraction_joins_generations_by_order_and_raises_on_a_mismatch():
@@ -306,6 +307,9 @@ def test_extraction_joins_generations_by_order_and_raises_on_a_mismatch():
     verdict_first = [dict(g, prose=VERDICT + g["prose"]) for g in gen]
     with pytest.raises(ValueError):                # the extraction read no verdict line
         join(verdict_first, ex)
+    d9 = [dict(e, loop_cut="first") for e in ex]
+    with pytest.raises(ValueError):                # Stage B is scored under sec. 5.2's cut
+        join(gen, d9)
 
 
 def test_the_sheet_hides_the_verdict_line():
