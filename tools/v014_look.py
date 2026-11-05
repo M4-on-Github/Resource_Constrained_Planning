@@ -14,7 +14,9 @@ writes nothing. Over all draws of every test cell of both conditions it prints:
   4. the same per draw (one seed each, n = 70 per arm), with the mean, standard
      deviation and range of the five per-draw rates, beside v0.10's frozen plans
      on the same test images (float16 greedy, cap 2048, one plan per cell, scored
-     under D9's loop cut).
+     under D9's loop cut);
+  5. v0.10's frozen plans by image split (40 dev, 70 test, all 110), the only
+     setting scored on every image.
 
 Run from the repository root inside the analysis container:
     python3 tools/v014_look.py
@@ -101,6 +103,20 @@ def main() -> int:
                          + f"{statistics.mean(xs):>6.1f}{statistics.stdev(xs):>5.1f}"
                            f"{min(xs):>6.1f}{max(xs):>6.1f}   ")
             print(line)
+
+    devset = set(V.dev_images())
+    allv = verdicts(extracted("blind"))
+    print("\n5. v0.10 (float16 greedy, one plan per cell) by image split: dev / test / all")
+    for a in V.ARMS:
+        print(f"  {a}")
+        for i, h in enumerate(names):
+            cells = []
+            for keep in (devset, testset, devset | testset):
+                vs = [v for k, v in sorted(allv.items())
+                      if k.endswith("/" + a) and k.split("/")[0] in keep]
+                c = cols_of(vs)[i]
+                cells.append(f"{rate(c):>6.1f} ({sum(c):>3}/{len(c):<3})")
+            print(f"    {h:<15}" + "  ".join(cells))
     return 0
 
 
