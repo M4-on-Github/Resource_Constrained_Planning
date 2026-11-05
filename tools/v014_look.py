@@ -16,7 +16,11 @@ writes nothing. Over all draws of every test cell of both conditions it prints:
      on the same test images (float16 greedy, cap 2048, one plan per cell, scored
      under D9's loop cut);
   5. v0.10's frozen plans by image split (40 dev, 70 test, all 110), the only
-     setting scored on every image.
+     setting scored on every image;
+  6. plans that reach the token cap, from the prose alone (tools/v014.classify):
+     loop = a repeated step and the cap hit, long = the cap hit with no repeated
+     step. v0.10 under D9's cut on the test images and on all 110 (cap 2048);
+     Stage B's two conditions under the consecutive cut (cap 4096).
 
 Run from the repository root inside the analysis container:
     python3 tools/v014_look.py
@@ -117,6 +121,26 @@ def main() -> int:
                 c = cols_of(vs)[i]
                 cells.append(f"{rate(c):>6.1f} ({sum(c):>3}/{len(c):<3})")
             print(f"    {h:<15}" + "  ".join(cells))
+
+    def caps(rs, trig):
+        cls = [V.classify(r["prose"], bool(r["truncated"]), trig) for r in rs]
+        n = len(rs)
+        lp, lg = sum(c["loop"] for c in cls), sum(c["long"] for c in cls)
+        return (f"{lp:>4}/{n:<5}{100.0 * lp / n:>5.1f}%   {lg:>4}/{n:<5}{100.0 * lg / n:>5.1f}%"
+                f"   {lp + lg:>4}/{n:<5}{100.0 * (lp + lg) / n:>5.1f}%")
+
+    g10 = {a: rows(V.REPO / f"results/gen_{a}_blind.jsonl") for a in V.ARMS}
+    sets = [("v0.10, all 110", "first", {a: g10[a] for a in V.ARMS}),
+            ("v0.10, test 70", "first",
+             {a: [r for r in g10[a] if r["scenario_id"] in testset] for a in V.ARMS})]
+    sets += [(name, V.STAGE_B_LOOP_CUT, {a: [g for g, _ in pairs[name] if g["arm"] == a]
+                                         for a in V.ARMS}) for name in pairs]
+    print("\n6. Plans that reach the token cap: loop, long, either")
+    for label, trig, by in sets:
+        print(f"  {label}")
+        for a in V.ARMS:
+            print(f"    {a:<12}{caps(by[a], trig)}")
+        print(f"    {'all arms':<12}{caps([r for a in V.ARMS for r in by[a]], trig)}")
     return 0
 
 
