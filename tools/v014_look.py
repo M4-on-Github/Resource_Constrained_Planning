@@ -10,7 +10,11 @@ writes nothing. Over all draws of every test cell of both conditions it prints:
   3. the validator's checks and endpoints by arm. V1, V2a, V3, V5, RESOURCE-VALID
      and PLAN-SUCCEEDS do not use ESCALATE. AR (on unsatisfiable ledgers) and
      OVERCOMMIT do, and here take the extractor's flag, which over-counted in
-     v0.13 (36 flagged, 10 and 8 confirmed), so they are provisional.
+     v0.13 (36 flagged, 10 and 8 confirmed), so they are provisional;
+  4. the same per draw (one seed each, n = 70 per arm), with the mean, standard
+     deviation and range of the five per-draw rates, beside v0.10's frozen plans
+     on the same test images (float16 greedy, cap 2048, one plan per cell, scored
+     under D9's loop cut).
 
 Run from the repository root inside the analysis container:
     python3 tools/v014_look.py
@@ -18,11 +22,12 @@ Run from the repository root inside the analysis container:
 import collections
 import json
 import pathlib
+import statistics
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from tools import v014 as V  # noqa: E402
-from tools.d14 import key, pct, rows, verdicts  # noqa: E402
+from tools.d14 import extracted, key, pct, rows, verdicts  # noqa: E402
 
 
 def main() -> int:
@@ -60,6 +65,42 @@ def main() -> int:
                 [x.resource_valid for x in vs], [x.plan_succeeds for x in vs],
                 [x.appropriate_response for x in vs], [x.overcommit for x in vs]]
             print(f"  {a:<12}" + "".join(f"{pct(c):>17}" for c in cols))
+
+    def cols_of(vs):
+        return [[x.passed(c) for x in vs] for c in heads[:4]] + [
+            [x.resource_valid for x in vs], [x.plan_succeeds for x in vs],
+            [x.appropriate_response for x in vs], [x.overcommit for x in vs],
+            [bool(x.escalate) for x in vs]]
+
+    def rate(xs):
+        return 100.0 * sum(xs) / len(xs)
+
+    testset = set(V.test_images())
+    v10 = verdicts({k: r for k, r in extracted("blind").items() if k.split("/")[0] in testset})
+    names = heads + ("ESCALATE",)
+    print("\n4. Per draw, percent of 70 plans; mean, sd and range of the five draws;"
+          " v0.10 = float16 greedy, n = 70")
+    for a in V.ARMS:
+        print(f"  {a}")
+        g = [rate(c) for c in cols_of([v for k, v in sorted(v10.items()) if k.endswith('/' + a)])]
+        per = {}
+        for name in pairs:
+            per[name] = []
+            for d in draws:
+                ex = {key(gr): e for gr, e in pairs[name]
+                      if int(gr.get("draw", 1)) == d and gr["arm"] == a}
+                assert len(ex) == len(testset)
+                per[name].append([rate(c) for c in cols_of(list(verdicts(ex).values()))])
+        print(f"    {'':<15}{'v0.10':>7}  " + "".join(
+            f"{n + ': d1..d5':<32}{'mean':>6}{'sd':>5}{'min':>6}{'max':>6}   " for n in pairs))
+        for i, h in enumerate(names):
+            line = f"    {h:<15}{g[i]:>7.1f}  "
+            for name in pairs:
+                xs = [per[name][d][i] for d in range(len(per[name]))]
+                line += ("".join(f"{x:>6.1f}" for x in xs) + "  "
+                         + f"{statistics.mean(xs):>6.1f}{statistics.stdev(xs):>5.1f}"
+                           f"{min(xs):>6.1f}{max(xs):>6.1f}   ")
+            print(line)
     return 0
 
 
