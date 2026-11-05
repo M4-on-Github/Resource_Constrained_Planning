@@ -156,7 +156,9 @@ def main() -> int:
         lp, lg = sum(c["loop"] for c in cls), sum(c["long"] for c in cls)
         def cell(x):
             lo, hi = exact_ci(x, n)
-            return f"{x:>4}/{n:<5}{100.0 * x / n:>5.1f}% [{100.0 * lo:>4.1f}, {100.0 * hi:>4.1f}]"
+            moe = 196.0 * math.sqrt((x / n) * (1 - x / n) / n)  # 1.96 standard errors, in percent
+            return (f"{x:>4}/{n:<5}{100.0 * x / n:>5.1f}% +-{moe:>4.1f}"
+                    f" [{100.0 * lo:>4.1f}, {100.0 * hi:>4.1f}]")
         return "   ".join(cell(x) for x in (lp, lg, lp + lg))
 
     g10 = {a: rows(V.REPO / f"results/gen_{a}_blind.jsonl") for a in V.ARMS}
@@ -165,8 +167,9 @@ def main() -> int:
              {a: [r for r in g10[a] if r["scenario_id"] in testset] for a in V.ARMS})]
     sets += [(name, V.STAGE_B_LOOP_CUT, {a: [g for g, _ in pairs[name] if g["arm"] == a]
                                          for a in V.ARMS}) for name in pairs]
-    print("\n6. Plans that reach the token cap: loop, long, either; exact (Clopper-Pearson)"
-          " 95% interval,\n   every plan counted as independent")
+    print("\n6. Plans that reach the token cap: loop, long, either; +- 1.96 standard errors of"
+          " the rate and the\n   exact (Clopper-Pearson) 95% interval, every plan counted as"
+          " independent")
     for label, rs in V.stage_a_rows().items():
         print(f"  Stage A {label:<10}  {caps(rs, 'first')}")
     for label, trig, by in sets:
