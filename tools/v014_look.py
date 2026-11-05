@@ -20,13 +20,16 @@ writes nothing. Over all draws of every test cell of both conditions it prints:
   6. plans that reach the token cap, from the prose alone (tools/v014.classify):
      loop = a repeated step and the cap hit, long = the cap hit with no repeated
      step. v0.10 under D9's cut on the test images and on all 110 (cap 2048);
-     Stage B's two conditions under the consecutive cut (cap 4096).
+     Stage B's two conditions under the consecutive cut (cap 4096); Stage A's
+     rows under D9's cut, as in its report. With exact 95% intervals that count
+     every plan as independent (draws of one image are not, strictly).
 
 Run from the repository root inside the analysis container:
     python3 tools/v014_look.py
 """
 import collections
 import json
+import math
 import pathlib
 import statistics
 import sys
@@ -34,6 +37,31 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from tools import v014 as V  # noqa: E402
 from tools.d14 import extracted, key, pct, rows, verdicts  # noqa: E402
+
+
+def _cdf(x: int, n: int, p: float) -> float:
+    """P(X <= x), X ~ Binomial(n, p), summed in log space (n = 1400 overflows
+    tools.d14.binom_tail's integer binomial coefficients)."""
+    if p <= 0.0:
+        return 1.0
+    if p >= 1.0:
+        return 1.0 if x >= n else 0.0
+    lp, lq = math.log(p), math.log(1.0 - p)
+    return min(1.0, sum(math.exp(math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1)
+                                 + i * lp + (n - i) * lq) for i in range(x + 1)))
+
+
+def exact_ci(x: int, n: int) -> tuple:
+    """Clopper-Pearson 95% interval, as tools.d14.exact_ci, for any n."""
+    def root(f):  # f decreasing in p
+        lo, hi = 0.0, 1.0
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+        return (lo + hi) / 2
+    low = 0.0 if x == 0 else root(lambda p: 0.025 - (1.0 - _cdf(x - 1, n, p)))
+    high = 1.0 if x == n else root(lambda p: _cdf(x, n, p) - 0.025)
+    return low, high
 
 
 def main() -> int:
@@ -126,8 +154,10 @@ def main() -> int:
         cls = [V.classify(r["prose"], bool(r["truncated"]), trig) for r in rs]
         n = len(rs)
         lp, lg = sum(c["loop"] for c in cls), sum(c["long"] for c in cls)
-        return (f"{lp:>4}/{n:<5}{100.0 * lp / n:>5.1f}%   {lg:>4}/{n:<5}{100.0 * lg / n:>5.1f}%"
-                f"   {lp + lg:>4}/{n:<5}{100.0 * (lp + lg) / n:>5.1f}%")
+        def cell(x):
+            lo, hi = exact_ci(x, n)
+            return f"{x:>4}/{n:<5}{100.0 * x / n:>5.1f}% [{100.0 * lo:>4.1f}, {100.0 * hi:>4.1f}]"
+        return "   ".join(cell(x) for x in (lp, lg, lp + lg))
 
     g10 = {a: rows(V.REPO / f"results/gen_{a}_blind.jsonl") for a in V.ARMS}
     sets = [("v0.10, all 110", "first", {a: g10[a] for a in V.ARMS}),
@@ -135,7 +165,10 @@ def main() -> int:
              {a: [r for r in g10[a] if r["scenario_id"] in testset] for a in V.ARMS})]
     sets += [(name, V.STAGE_B_LOOP_CUT, {a: [g for g, _ in pairs[name] if g["arm"] == a]
                                          for a in V.ARMS}) for name in pairs]
-    print("\n6. Plans that reach the token cap: loop, long, either")
+    print("\n6. Plans that reach the token cap: loop, long, either; exact (Clopper-Pearson)"
+          " 95% interval,\n   every plan counted as independent")
+    for label, rs in V.stage_a_rows().items():
+        print(f"  Stage A {label:<10}  {caps(rs, 'first')}")
     for label, trig, by in sets:
         print(f"  {label}")
         for a in V.ARMS:
