@@ -25,8 +25,17 @@ writes nothing. Over all draws of every test cell of both conditions it prints:
      every plan as independent (draws of one image are not, strictly).
 
 Run from the repository root inside the analysis container:
-    python3 tools/v014_look.py
+    python3 tools/v014_look.py                                  # run v014, the 70 test images
+    python3 tools/v014_look.py --results results/v014_all --images all   # run v014_all, all 110
+    python3 tools/v014_look.py --results results/v014_all --images dev   # its 40 dev images
+
+--results names the run folder, laid out as results/v014 is. Its files must hold
+one Track E split (test, dev or all) in full, every cell and draw once; --images
+then narrows the tables to a split inside it (test, dev, all). Run v014_all
+(jobs/v014_all_job.sh) regenerated every image at Stage A's setting; it is a
+descriptive run, reported beside v014 and never pooled into it.
 """
+import argparse
 import collections
 import json
 import math
@@ -64,14 +73,64 @@ def exact_ci(x: int, n: int) -> tuple:
     return low, high
 
 
+SPLITS = {"test": V.test_images, "dev": V.dev_images,
+          "all": lambda: sorted(V.dev_images() + V.test_images())}
+
+
+def halts(dec: dict, stage_b: tuple) -> tuple:
+    """tools/v014.gen_halts for any run folder: the same checks on each
+    generations file (tools/v014.gen_problems) against the split its rows
+    hold, which must be one of SPLITS in full; without the test_ids.txt check,
+    which is Stage B's alone. Returns (problems, {condition: rows}, split)."""
+    chosen = dec.get("chosen")
+    if chosen not in V.SETTINGS or dec != V.decoding_json(chosen):
+        return [f"{V.rel(V.DECODING)} is not one of Stage A's settings"], None, None
+    out = []
+    held = {r["scenario_id"] for _, _, gpath, _ in stage_b for r in rows(gpath)}
+    split = next((k for k, f in SPLITS.items() if set(f()) == held), None)
+    if split is None:
+        return [f"{args_rel(stage_b)}: the rows' {len(held)} images are not one split in full"
+                ], None, None
+    path = dict(V.STAGE_A)[chosen]
+    first = rows(path)[:1] if path.exists() else []
+    stage_a = first[0].get("decoding") if first else None
+    if stage_a is None:
+        out.append(f"{V.rel(path)}: Stage A's {chosen} rows not found")
+    gens = {}
+    for name, task, gpath, _ in stage_b:
+        gens[name] = rows(gpath)
+        out += [f"{V.rel(gpath)}: {p}"
+                for p in V.gen_problems(gens[name], task, dec, held, stage_a)]
+    return out, gens, split
+
+
+def args_rel(stage_b: tuple) -> str:
+    return ", ".join(V.rel(g) for _, _, g, _ in stage_b)
+
+
 def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--results", default="results/v014",
+                    help="run folder laid out as results/v014 (default: results/v014)")
+    ap.add_argument("--images", choices=("test", "dev", "all"), default="test",
+                    help="Track E split the tables cover; must lie inside the run's")
+    args = ap.parse_args()
+    out = V.REPO / args.results
+    stage_b = tuple((name, task, out / g.name, out / e.relative_to(V.OUT))
+                    for name, task, g, e in V.STAGE_B)
+    imgset = set(SPLITS[args.images]())
     dec = json.loads(V.DECODING.read_text(encoding="utf-8"))
-    bad, gens = V.gen_halts(dec, V.test_images())
+    bad, gens, split = halts(dec, stage_b)
+    print(f"run folder {args.results} (split {split}); tables: {args.images} ({len(imgset)})")
     print("generation halt checks:", "; ".join(bad) if bad else "none")
     if bad:
         return 2
+    if not imgset <= set(SPLITS[split]()):
+        print(f"--images {args.images} is not inside the run's split ({split})")
+        return 2
     draws = range(1, dec["draws"] + 1)
-    pairs = {name: V.join(gens[name], rows(x)) for name, _, _, x in V.STAGE_B}
+    pairs = {name: [(g, e) for g, e in V.join(gens[name], rows(x)) if g["scenario_id"] in imgset]
+             for name, _, _, x in stage_b}
 
     print("\n1. Verdict line, verdict-first plans, all draws: feasible / infeasible / none")
     for a in V.ARMS:
@@ -110,10 +169,10 @@ def main() -> int:
         return 100.0 * sum(xs) / len(xs)
 
     testset = set(V.test_images())
-    v10 = verdicts({k: r for k, r in extracted("blind").items() if k.split("/")[0] in testset})
+    v10 = verdicts({k: r for k, r in extracted("blind").items() if k.split("/")[0] in imgset})
     names = heads + ("ESCALATE",)
-    print("\n4. Per draw, percent of 70 plans; mean, sd and range of the five draws;"
-          " v0.10 = float16 greedy, n = 70")
+    print(f"\n4. Per draw, percent of {len(imgset)} plans; mean, sd and range of the five"
+          f" draws; v0.10 = float16 greedy on the same images, n = {len(imgset)}")
     for a in V.ARMS:
         print(f"  {a}")
         g = [rate(c) for c in cols_of([v for k, v in sorted(v10.items()) if k.endswith('/' + a)])]
@@ -123,7 +182,7 @@ def main() -> int:
             for d in draws:
                 ex = {key(gr): e for gr, e in pairs[name]
                       if int(gr.get("draw", 1)) == d and gr["arm"] == a}
-                assert len(ex) == len(testset)
+                assert len(ex) == len(imgset)
                 per[name].append([rate(c) for c in cols_of(list(verdicts(ex).values()))])
         print(f"    {'':<15}{'v0.10':>7}  " + "".join(
             f"{n + ': d1..d5':<32}{'mean':>6}{'sd':>5}{'min':>6}{'max':>6}   " for n in pairs))
@@ -165,8 +224,9 @@ def main() -> int:
     sets = [("v0.10, all 110", "first", {a: g10[a] for a in V.ARMS}),
             ("v0.10, test 70", "first",
              {a: [r for r in g10[a] if r["scenario_id"] in testset] for a in V.ARMS})]
-    sets += [(name, V.STAGE_B_LOOP_CUT, {a: [g for g, _ in pairs[name] if g["arm"] == a]
-                                         for a in V.ARMS}) for name in pairs]
+    sets += [(f"{name} ({args.results}, {len(imgset)} images)", V.STAGE_B_LOOP_CUT,
+              {a: [g for g, _ in pairs[name] if g["arm"] == a] for a in V.ARMS})
+             for name in pairs]
     print("\n6. Plans that reach the token cap: loop, long, either; +- 1.96 standard errors of"
           " the rate and the\n   exact (Clopper-Pearson) 95% interval, every plan counted as"
           " independent")
