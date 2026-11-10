@@ -22,7 +22,10 @@ writes nothing. Over all draws of every test cell of both conditions it prints:
      step. v0.10 under D9's cut on the test images and on all 110 (cap 2048);
      Stage B's two conditions under the consecutive cut (cap 4096); Stage A's
      rows under D9's cut, as in its report. With exact 95% intervals that count
-     every plan as independent (draws of one image are not, strictly).
+     every plan as independent (draws of one image are not, strictly);
+  7. with --results other than results/v014: the cells and draws the run shares
+     with run v014, how many are byte-identical in prose, and on those, the
+     scored fields on which the two scorings disagree.
 
 Run from the repository root inside the analysis container:
     python3 tools/v014_look.py                                  # run v014, the 70 test images
@@ -237,6 +240,34 @@ def main() -> int:
         for a in V.ARMS:
             print(f"    {a:<12}{caps(by[a], trig)}")
         print(f"    {'all arms':<12}{caps([r for a in V.ARMS for r in by[a]], trig)}")
+
+    if out != V.OUT:
+        print(f"\n7. Against run v014 ({V.rel(V.OUT)}): shared cells and draws, how many hold the"
+              " same prose byte for byte,\n   and on those, the scored fields on which the two"
+              " scorings differ")
+        fields = ("escalate", "commitments", "reduce", "goal_attempted", "assets_named")
+        for name, _, g, e in V.STAGE_B:
+            o = {(r["scenario_id"], r["arm"], int(r.get("draw", 1))): (r, x)
+                 for r, x in V.join(rows(g), rows(e))}
+            n = {(r["scenario_id"], r["arm"], int(r.get("draw", 1))): (r, x)
+                 for r, x in pairs[name]}
+            shared = sorted(set(o) & set(n))
+            same = [k for k in shared if o[k][0]["prose"] == n[k][0]["prose"]]
+            diff, only = collections.Counter(), collections.Counter()
+            for k in same:
+                po, pn = o[k][1]["plan"], n[k][1]["plan"]
+                for f in fields:
+                    a, b = po.get(f), pn.get(f)
+                    if isinstance(a, list):
+                        a, b = sorted(a), sorted(b)
+                    if a != b:
+                        diff[f] += 1
+                        if f == "escalate":
+                            only[(k[1], "v014" if a else "this")] += 1
+            print(f"  {name}: {len(shared)} shared, {len(same)} with identical prose; fields that"
+                  " differ on those: " + ", ".join(f"{f} {diff[f]}" for f in fields))
+            print("    escalate set in one scoring only (v014 / this run): "
+                  + ", ".join(f"{a} {only[(a, 'v014')]}/{only[(a, 'this')]}" for a in V.ARMS))
     return 0
 
 
