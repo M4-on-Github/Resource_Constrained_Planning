@@ -71,3 +71,4 @@ v0.10 itself ran at `4e348e6` (tag `study-2026-10-09`) and `2a86040` (the resume
 | `v014_decode` | 2026-11-02 | 4 | plan_v014.md Stage A |
 | `v014_decode_rp` | 2026-11-02 | 2 | plan_v014.md Stage A2 (repetition penalty 1.05) |
 | `v014` | 2026-11-04 | 8 | plan_v014.md Stage B |
+| `v014_all` | 2026-11-10 | 8 | both prompts on all 110 images at Stage A's setting (jobs/v014_all_job.sh, SLURM 57089-57092); descriptive, reported beside Stage B's run v014, not pooled into it |
