@@ -98,6 +98,7 @@ Supporting, off the main path: `rcp.controls` (§8.3 instrument controls),
 | `coverage.py` | the V5 vocabulary gate (§8.4). |
 | `calibrate.py` | per-field extraction loss against hand labels (§6.4). |
 | `report.py` | the five printed sections; the print order **is** the analysis plan. |
+| `api.py` | the interface other modules call: one call per stage, frozen records between them. |
 
 ---
 
@@ -159,6 +160,38 @@ python -m rcp.corpus --write    # (re)freeze — before inference only
 All post-v0.9 changes and why: `docs/deviations.md`.
 The v0.13 knowing-doing probe is pre-registered separately in `plan_v013.md`, and
 its dev-split follow-up v0.13b in `plan_v013b.md`.
+
+---
+
+## Calling it from another module
+
+`rcp/api.py` is the interface, and the only module another package should import.
+Everything else in `rcp/` is internal.
+
+```python
+from rcp import api
+
+sc      = api.scenario("AGR-00017", "SCARCE")       # one image at one resource level
+text    = api.prompt(sc)                            # what the planner is shown
+plans   = list(api.plan([sc], IMAGES))              # planner container, GPU
+exts    = api.extract(plans)                        # scoring container, GPU
+result  = api.score(plans[0], exts[0], sc)          # anywhere
+
+result.plan_text        # the plan, as the planner wrote it
+result.planner_says     # "feasible" / "infeasible" / None: the plan's own verdict line
+result.plan_succeeds    # the validator's judgement
+result.appropriate      # the right response for the resources given
+result.reasons          # one line per failed check
+
+results = api.load_run("v014_all", "verdict_plan")  # a finished run, no GPU
+```
+
+One call per stage, because the planner and the scoring model need different
+containers. Settings are one `api.Config`; `api.V014` is the verdict-first run and
+`api.LATEST` points at it. `plan` repeats exactly from its seed; `extract` does not
+(the scoring model varies run to run); `score` is exact. No call submits a job.
+`tests/test_api.py` pins the names and fields: adding one passes, removing or
+renaming one fails and means bumping `api.INTERFACE_VERSION`.
 
 ---
 

@@ -330,6 +330,32 @@ def run(todo: list[tuple[Scenario, int]], root: pathlib.Path, model_dir: str,
         yield sc, draw, s, prose, int(len(trimmed))
 
 
+def row(sc: Scenario, draw: int, seed: int | None, prose: str, n_tokens: int, *,
+        condition: str, task: str, digest: str, model_dir: str, max_tokens: int,
+        dtype: str, dec: dict, run_id: str) -> dict:
+    """One generation as the output file records it. `main` writes this and
+    `rcp.api.plan` returns it, so the job and the interface cannot differ."""
+    return {
+        "scenario_id": sc.id,
+        "arm": sc.arm,
+        "casualty_state": sc.casualty_state,
+        "condition": condition,
+        "task": task,
+        "prose": prose.strip(),
+        "domain_digest": digest,
+        "ledger_hash": frozen.ledger_hash(sc),
+        "model_dir": model_dir,
+        "n_tokens": n_tokens,
+        "max_tokens": max_tokens,
+        "truncated": n_tokens >= max_tokens,
+        "dtype": dtype,
+        "decoding": dec,
+        "draw": draw,
+        "seed": seed,
+        "run_id": run_id,
+    }
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """The CLI, with the decoding flags checked against each other.
 
@@ -510,25 +536,11 @@ def main(argv: list[str] | None = None) -> int:
                 todo, root, args.model_dir, args.max_tokens, args.condition, args.task,
                 dtype=args.dtype, dec=dec, seed=args.seed, draws=args.draws):
             hit_cap = n_tokens >= args.max_tokens
-            fh.write(json.dumps({
-                "scenario_id": sc.id,
-                "arm": sc.arm,
-                "casualty_state": sc.casualty_state,
-                "condition": args.condition,
-                "task": args.task,
-                "prose": prose.strip(),
-                "domain_digest": digest,
-                "ledger_hash": frozen.ledger_hash(sc),
-                "model_dir": args.model_dir,
-                "n_tokens": n_tokens,
-                "max_tokens": args.max_tokens,
-                "truncated": hit_cap,
-                "dtype": args.dtype,
-                "decoding": dec,
-                "draw": draw,
-                "seed": s,
-                "run_id": env["run_id"],
-            }, sort_keys=True) + "\n")
+            fh.write(json.dumps(row(
+                sc, draw, s, prose, n_tokens, condition=args.condition,
+                task=args.task, digest=digest, model_dir=args.model_dir,
+                max_tokens=args.max_tokens, dtype=args.dtype, dec=dec,
+                run_id=env["run_id"]), sort_keys=True) + "\n")
             fh.flush()
             n += 1
             empty += 0 if prose.strip() else 1

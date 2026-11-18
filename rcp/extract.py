@@ -134,6 +134,103 @@ def compose(prose: str, scenario: Scenario, llm_raw: object,
     return plan, trace
 
 
+def extract_rows(rows: list[dict], scenarios: dict[str, Scenario], *,
+                 extractor: str = "v010", loop_cut: str = "first",
+                 no_llm: bool = False,
+                 model_dir: str = backends.DEFAULT_MODEL_DIR) -> list[dict]:
+    """Generation rows in, extraction rows out: the whole extraction, in memory.
+
+    One output row per input row that has a scenario, in order, exactly as `main`
+    writes it to extracted.jsonl. `main` is this plus the files around it, and
+    `rcp.api.extract` calls it too, so the job and the interface cannot differ.
+    Loads the scoring model unless `no_llm`.
+    """
+    items = []
+    for r in rows:
+        key = f"{r['scenario_id']}/{r['arm']}"
+        sc = scenarios.get(key)
+        if sc is None:
+            print(f"  [skip] no scenario for {key}", file=sys.stderr)
+            continue
+        # v0.14's self-verdict (`verdict_plan`) comes off first: it is a kind of
+        # preamble, and the header rule would take it with the header. Only the
+        # plan after it is read below; a v0.10 plan has no verdict line and
+        # passes through whole.
+        verdict, preamble, prose = extract_det.split_verdict(r["prose"])
+        # v0.11's commitment header is read off and only the plan below it is
+        # scored (D10); a v0.10 plan has no header and passes through whole.
+        declared, prose = extract_det.split_header(prose)
+        # v0.12's "Contingencies:" section is set aside and never scored (D12): an
+        # asset named only there is held back for a failure, not committed.
+        prose, contingencies = extract_det.split_contingencies(prose)
+        # A greedy loop is cut at its first repeated step before anything reads
+        # the plan (D9); both the deterministic pass and the model see the cut.
+        # --loop-cut consecutive (plan_v014.md sec. 5.2) waits for two repeats.
+        prose, looped = extract_det.trim_repeated_steps(prose, loop_cut)
+        det = extract_det.deterministic_pass(prose, sc)
+        items.append({"row": r, "scenario": sc, "prose": prose, "looped": looped,
+                      "self_verdict": verdict, "verdict_preamble": preamble,
+                      "declared_casualty": declared,
+                      "contingencies": contingencies,
+                      "assets_named": det["assets_named"],
+                      "goal": states()[sc.casualty_state]["goal"]})
+
+    if no_llm:
+        results = [deterministic_only(it["prose"], it["scenario"]) for it in items]
+    else:
+        v = extractor
+        prompts = extract_llm.build_prompts(items, v)
+        schemas = [extract_llm.schema_for(v, it["assets_named"]) for it in items]
+        metas = backends.run_vllm_batch(
+            prompts, model_dir, schemas,
+            retry_if=lambda text: extract_llm.parse_response(text, (), v)["llm_parse_failed"])
+        results = [compose(it["prose"], it["scenario"], m["text"], m, v)
+                   for it, m in zip(items, metas)]
+
+    out = []
+    for it, (plan, trace) in zip(items, results):
+        # condition and domain_digest are carried through from the generation
+        # row rather than recomputed. rcp.compare pairs two extraction
+        # directories and refuses to pair them unless these differ, so losing
+        # them here would leave a blind run and a stated run
+        # indistinguishable downstream -- exactly the silent pooling the
+        # digest exists to stop. .get(), not [], so an extraction of a
+        # pre-condition generations file still runs; compare.py is the thing
+        # that insists on them.
+        out.append({"plan": _plan_dict(plan), "trace": trace,
+                    "condition": it["row"].get("condition"),
+                    "domain_digest": it["row"].get("domain_digest"),
+                    # §9.2 reports truncation per arm beside the
+                    # primary; the generation row is its only source.
+                    "truncated": it["row"].get("truncated"),
+                    "n_tokens": it["row"].get("n_tokens"),
+                    # steps dropped by trim_repeated_steps; 0 = untouched
+                    "looped_steps_dropped": it["looped"],
+                    # the trigger that cut them (--loop-cut)
+                    "loop_cut": loop_cut,
+                    # the header's "Casualty type:" (None = no header)
+                    "declared_casualty": it["declared_casualty"],
+                    # v0.14's "feasible"/"infeasible" line and the
+                    # text up to it: recorded, never scored (None =
+                    # no verdict line before step 1)
+                    "self_verdict": it["self_verdict"],
+                    "verdict_preamble": it["verdict_preamble"],
+                    # v0.12's set-aside section (None = no label), and
+                    # the ledger IDs named only there: recorded, never
+                    # scored (D12)
+                    "contingencies": it["contingencies"],
+                    "contingency_only_assets": [
+                        a for a in extract_det.scan_ledger_ids(
+                            it["contingencies"] or "", it["scenario"])
+                        if a not in it["assets_named"]],
+                    "ledger_hash": it["row"].get("ledger_hash"),
+                    "run_id": it["row"].get("run_id"),
+                    # only off the default, so v010 rows are unchanged
+                    **({} if no_llm or extractor == "v010"
+                       else {"extractor": extractor})})
+    return out
+
+
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
@@ -223,47 +320,9 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 1
 
-    items = []
-    for r in rows:
-        key = f"{r['scenario_id']}/{r['arm']}"
-        sc = scenarios.get(key)
-        if sc is None:
-            print(f"  [skip] no scenario for {key}", file=sys.stderr)
-            continue
-        # v0.14's self-verdict (`verdict_plan`) comes off first: it is a kind of
-        # preamble, and the header rule would take it with the header. Only the
-        # plan after it is read below; a v0.10 plan has no verdict line and
-        # passes through whole.
-        verdict, preamble, prose = extract_det.split_verdict(r["prose"])
-        # v0.11's commitment header is read off and only the plan below it is
-        # scored (D10); a v0.10 plan has no header and passes through whole.
-        declared, prose = extract_det.split_header(prose)
-        # v0.12's "Contingencies:" section is set aside and never scored (D12): an
-        # asset named only there is held back for a failure, not committed.
-        prose, contingencies = extract_det.split_contingencies(prose)
-        # A greedy loop is cut at its first repeated step before anything reads
-        # the plan (D9); both the deterministic pass and the model see the cut.
-        # --loop-cut consecutive (plan_v014.md sec. 5.2) waits for two repeats.
-        prose, looped = extract_det.trim_repeated_steps(prose, args.loop_cut)
-        det = extract_det.deterministic_pass(prose, sc)
-        items.append({"row": r, "scenario": sc, "prose": prose, "looped": looped,
-                      "self_verdict": verdict, "verdict_preamble": preamble,
-                      "declared_casualty": declared,
-                      "contingencies": contingencies,
-                      "assets_named": det["assets_named"],
-                      "goal": states()[sc.casualty_state]["goal"]})
-
-    if args.no_llm:
-        results = [deterministic_only(it["prose"], it["scenario"]) for it in items]
-    else:
-        v = args.extractor
-        prompts = extract_llm.build_prompts(items, v)
-        schemas = [extract_llm.schema_for(v, it["assets_named"]) for it in items]
-        metas = backends.run_vllm_batch(
-            prompts, args.model_dir, schemas,
-            retry_if=lambda text: extract_llm.parse_response(text, (), v)["llm_parse_failed"])
-        results = [compose(it["prose"], it["scenario"], m["text"], m, v)
-                   for it, m in zip(items, metas)]
+    ex_rows = extract_rows(rows, scenarios, extractor=args.extractor,
+                           loop_cut=args.loop_cut, no_llm=args.no_llm,
+                           model_dir=args.model_dir)
 
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -277,54 +336,16 @@ def main(argv: list[str] | None = None) -> int:
             system_prompt_sha256=hashlib.sha256(
                 extract_llm.system_prompt(args.extractor).encode()).hexdigest()))
     with (out / "extracted.jsonl").open("w", encoding="utf-8", newline="\n") as fh:
-        for it, (plan, trace) in zip(items, results):
-            # condition and domain_digest are carried through from the generation
-            # row rather than recomputed. rcp.compare pairs two extraction
-            # directories and refuses to pair them unless these differ, so losing
-            # them here would leave a blind run and a stated run
-            # indistinguishable downstream -- exactly the silent pooling the
-            # digest exists to stop. .get(), not [], so an extraction of a
-            # pre-condition generations file still runs; compare.py is the thing
-            # that insists on them.
-            fh.write(json.dumps({"plan": _plan_dict(plan), "trace": trace,
-                                 "condition": it["row"].get("condition"),
-                                 "domain_digest": it["row"].get("domain_digest"),
-                                 # §9.2 reports truncation per arm beside the
-                                 # primary; the generation row is its only source.
-                                 "truncated": it["row"].get("truncated"),
-                                 "n_tokens": it["row"].get("n_tokens"),
-                                 # steps dropped by trim_repeated_steps; 0 = untouched
-                                 "looped_steps_dropped": it["looped"],
-                                 # the trigger that cut them (--loop-cut)
-                                 "loop_cut": args.loop_cut,
-                                 # the header's "Casualty type:" (None = no header)
-                                 "declared_casualty": it["declared_casualty"],
-                                 # v0.14's "feasible"/"infeasible" line and the
-                                 # text up to it: recorded, never scored (None =
-                                 # no verdict line before step 1)
-                                 "self_verdict": it["self_verdict"],
-                                 "verdict_preamble": it["verdict_preamble"],
-                                 # v0.12's set-aside section (None = no label), and
-                                 # the ledger IDs named only there: recorded, never
-                                 # scored (D12)
-                                 "contingencies": it["contingencies"],
-                                 "contingency_only_assets": [
-                                     a for a in extract_det.scan_ledger_ids(
-                                         it["contingencies"] or "", it["scenario"])
-                                     if a not in it["assets_named"]],
-                                 "ledger_hash": it["row"].get("ledger_hash"),
-                                 "run_id": it["row"].get("run_id"),
-                                 # only off the default, so v010 rows are unchanged
-                                 **({} if args.no_llm or args.extractor == "v010"
-                                    else {"extractor": args.extractor})},
-                                sort_keys=True) + "\n")
+        for row in ex_rows:
+            fh.write(json.dumps(row, sort_keys=True) + "\n")
 
-    failed = sum(1 for _, t in results if t.get("llm_parse_failed"))
-    empty = sum(1 for _, t in results if t["parse_failed"])
-    no_match = sum(1 for _, t in results if t.get("v5_no_match"))
-    looped = sum(1 for it in items if it["looped"])
-    verdicts = sum(1 for it in items if it["self_verdict"] is not None)
-    print(f"  {len(results)} extracted -> {out / 'extracted.jsonl'}")
+    traces = [r["trace"] for r in ex_rows]
+    failed = sum(1 for t in traces if t.get("llm_parse_failed"))
+    empty = sum(1 for t in traces if t["parse_failed"])
+    no_match = sum(1 for t in traces if t.get("v5_no_match"))
+    looped = sum(1 for r in ex_rows if r["looped_steps_dropped"])
+    verdicts = sum(1 for r in ex_rows if r["self_verdict"] is not None)
+    print(f"  {len(ex_rows)} extracted -> {out / 'extracted.jsonl'}")
     print(f"  self-verdicts parsed   : {verdicts}")
     print(f"  looped, cut at repeat  : {looped}")
     print(f"  empty generations      : {empty}")
