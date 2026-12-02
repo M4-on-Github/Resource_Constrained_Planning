@@ -186,8 +186,30 @@ result.reasons          # one line per failed check
 results = api.load_run("v014_all", "verdict_plan")  # a finished run, no GPU
 ```
 
-One call per stage, because the planner and the scoring model need different
-containers. Settings are one `api.Config`; `api.V014` is the verdict-first run and
+The plan is the product, and a run stops there by default. Reading the plans and
+judging them are two further stages, each asked for by a flag on the one job:
+
+```bash
+sbatch jobs/run_job.sh OUT_DIR                # plans only
+sbatch jobs/run_job.sh OUT_DIR --extract      # and the scoring model's reading
+sbatch jobs/run_job.sh OUT_DIR --validate     # and the validator's judgement
+sbatch jobs/run_job.sh OUT_DIR --validate -- --limit 2 --arm SCARCE   # a small one
+sbatch jobs/run_job.sh OUT_DIR --dry-run      # print the commands, run nothing
+```
+
+```python
+results = api.load("OUT_DIR")   # as far as the folder got, no GPU
+results[0].stage                # "plan", "extract" or "validate"
+results[0].plan_text            # always there
+results[0].plan_succeeds        # None until the validate stage has run
+```
+
+The flags are on the job and not on a Python call because the planner and the
+scoring model need different containers, and only a script can change container
+between stages. `--validate` implies `--extract`: the validator reads the
+extraction, never the plan text.
+
+One call per stage, for the same reason. Settings are one `api.Config`; `api.V014` is the verdict-first run and
 `api.LATEST` points at it. `plan` repeats exactly from its seed; `extract` does not
 (the scoring model varies run to run); `score` is exact. No call submits a job.
 `tests/test_api.py` pins the names and fields: adding one passes, removing or

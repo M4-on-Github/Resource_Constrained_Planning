@@ -14,6 +14,18 @@
 
     results = api.load_run("v014_all", "verdict_plan")   # a finished run, no GPU
 
+The plan is the product. Reading it and judging it are two further stages, each
+asked for. As one job, into one folder:
+
+    sbatch jobs/run_job.sh OUT_DIR                # plans only, the default
+    sbatch jobs/run_job.sh OUT_DIR --extract      # and the scoring model's reading
+    sbatch jobs/run_job.sh OUT_DIR --validate     # and the validator's judgement
+
+    results = api.load("OUT_DIR")   # as far as the folder got; `result.stage` says
+
+A result always has `plan_text`. What a stage that was not run would have filled
+is None.
+
 Three stages that cannot share a process: the planner and the scoring model need
 different containers (`rcp.infer.run` says why), and the validator needs neither.
 So there is one call per stage and plain frozen records between them. Each call
@@ -28,7 +40,8 @@ What is promised and what is not:
     counts and the planner's own verdict line are rule-made and do repeat.
   * `score` is arithmetic and exact given its `Extraction`.
   * No call submits a job. `plan` and `extract` assume they are already inside the
-    right container with a GPU.
+    right container with a GPU. That is why the stage flags are on the job script
+    and not on a Python call: only the script can change container between stages.
 
 Everything else in `rcp/` is internal and may change. The job scripts go through
 the same functions these calls do (`rcp.infer.row`, `rcp.extract.extract_rows`),
@@ -43,6 +56,7 @@ import dataclasses
 import hashlib
 import json
 import pathlib
+import sys
 from dataclasses import dataclass, field
 from typing import Iterable, Iterator
 
@@ -55,6 +69,7 @@ __all__ = [
     "INTERFACE_VERSION", "ARMS", "Config", "V014", "LATEST",
     "PlanRecord", "Extraction", "Result", "Scenario", "ExtractedPlan", "Verdict",
     "image_ids", "scenario", "prompt", "plan", "extract", "score", "load_run",
+    "STAGES", "PRESETS", "load", "validate", "flags",
 ]
 
 INTERFACE_VERSION = 1
@@ -104,6 +119,17 @@ V014 = Config(
 )
 
 LATEST = V014
+
+#: Presets by name, for a command line. "latest" is whatever `LATEST` is.
+PRESETS = {"v014": V014, "latest": LATEST}
+
+#: The stages, in order. A run stops after the first unless asked to go on.
+STAGES = ("plan", "extract", "validate")
+
+#: Where each stage writes inside a run folder (jobs/run_job.sh).
+PLANS_FILE = "plans.jsonl"
+EXTRACTED_FILE = "ex_plans/extracted.jsonl"
+RESULTS_FILE = "results.jsonl"
 
 
 # --------------------------------------------------------------------------- #
@@ -175,27 +201,37 @@ class Extraction:
         return f"{self.extracted.scenario_id}/{self.extracted.arm}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Result:
-    """The output: the plan and the validator's judgement of it."""
+    """The output: the plan, and as much of its reading and judgement as was
+    asked for. `stage` names the last stage that was run; what a later stage would
+    have filled is None."""
 
-    #: the plan, exactly as the planner wrote it
+    #: the plan, exactly as the planner wrote it. Always there.
     plan_text: str
-    #: what the plan's own verdict line claims; the planner's opinion, not ours
-    planner_says: str | None
-    #: the judgement: named assets exist, committed ones arrive in time and add
+    #: from `extract`: what the plan's own verdict line claims; the planner's
+    #: opinion, not ours. None also when the plan has no such line.
+    planner_says: str | None = None
+    #: from `validate`: named assets exist, committed ones arrive in time and add
     #: up to the requirement, and the plan attempts the goal
-    plan_succeeds: bool
-    #: the right response for the resources given: a plan that succeeds where one
-    #: can, a statement that the resources fall short where none can
-    appropriate: bool
-    #: one line per failed check; empty exactly when the plan succeeds
-    reasons: tuple[str, ...]
+    plan_succeeds: bool | None = None
+    #: from `validate`: the right response for the resources given: a plan that
+    #: succeeds where one can, a statement that they fall short where none can
+    appropriate: bool | None = None
+    #: from `validate`: one line per failed check; empty when the plan succeeds
+    reasons: tuple[str, ...] = ()
     #: everything that led here, whole
     scenario: Scenario = field(repr=False)
     plan: PlanRecord = field(repr=False)
-    extraction: Extraction = field(repr=False)
-    verdict: Verdict = field(repr=False)
+    extraction: Extraction | None = field(repr=False, default=None)
+    verdict: Verdict | None = field(repr=False, default=None)
+
+    @property
+    def stage(self) -> str:
+        """The last stage run for this plan, one of `STAGES`."""
+        if self.verdict is not None:
+            return "validate"
+        return "extract" if self.extraction is not None else "plan"
 
 
 def _extracted_plan(d: dict) -> ExtractedPlan:
@@ -309,25 +345,100 @@ def load_run(name: str, part: str | None = None) -> list[Result]:
             raise ValueError(f"{path} is not the file run {name!r} froze (sha256 differs)")
         return [json.loads(ln) for ln in blob.decode("utf-8").splitlines() if ln.strip()]
 
-    gens, exs = rows(gen_path), rows(ex_path)
-    if len(gens) != len(exs):
+    return _results(rows(gen_path), rows(ex_path), gen_path, ex_path)
+
+
+def _results(gens: list[dict], exs: list[dict] | None, gen_path, ex_path, *,
+             validate: bool = True) -> list[Result]:
+    """Plan rows as results, each with its extraction row if there are any, and
+    scored if asked. Rows pair by file order and are checked to be about the same
+    plan; every plan must be against the frozen asset list."""
+    if exs is not None and len(gens) != len(exs):
         raise ValueError(f"{gen_path} has {len(gens)} plans, {ex_path} {len(exs)} extractions")
     scenarios = corpus.by_key()
     out = []
-    for n, (g, e) in enumerate(zip(gens, exs), 1):
-        p, x = PlanRecord.from_row(g), Extraction.from_row(e)
-        same = (p.key == x.key and all(g.get(k) == e.get(k)
-                                       for k in ("ledger_hash", "run_id", "n_tokens")))
-        if not same:
-            raise ValueError(f"row {n}: {ex_path} holds {x.key}, not the extraction "
-                             f"of {p.key} in {gen_path}")
+    for n, g in enumerate(gens, 1):
+        p = PlanRecord.from_row(g)
+        x = None
+        if exs is not None:
+            e = exs[n - 1]
+            x = Extraction.from_row(e)
+            same = (p.key == x.key and all(g.get(k) == e.get(k)
+                                           for k in ("ledger_hash", "run_id", "n_tokens")))
+            if not same:
+                raise ValueError(f"row {n}: {ex_path} holds {x.key}, not the extraction "
+                                 f"of {p.key} in {gen_path}")
         sc = scenarios.get(p.key)
         if sc is None or (p.ledger_hash is not None
                           and p.ledger_hash != corpus.ledger_hash(sc)):
             raise ValueError(f"row {n}: {p.key} was planned against an asset list "
                              "that is not the frozen one")
-        out.append(score(p, x, sc))
+        if x is None:
+            out.append(Result(plan_text=p.prose, scenario=sc, plan=p))
+        elif validate:
+            out.append(score(p, x, sc))
+        else:
+            out.append(Result(plan_text=p.prose, planner_says=x.planner_says,
+                              scenario=sc, plan=p, extraction=x))
     return out
+
+
+def _jsonl(path: pathlib.Path) -> list[dict]:
+    return [json.loads(ln) for ln in path.read_text("utf-8").splitlines() if ln.strip()]
+
+
+def load(folder: str | pathlib.Path, *, validate: bool = True) -> list[Result]:
+    """A run folder written by jobs/run_job.sh, as far as it got. No GPU.
+
+    Plans alone give results at stage "plan". With the extraction beside them the
+    results are scored here, since scoring is arithmetic and costs nothing;
+    `validate=False` leaves them at stage "extract". Not for registered runs:
+    `load_run` checks those against their recorded fingerprints.
+    """
+    folder = pathlib.Path(folder)
+    gen_path, ex_path = folder / PLANS_FILE, folder / EXTRACTED_FILE
+    if not gen_path.exists():
+        raise FileNotFoundError(f"{gen_path}: no plans in this folder")
+    exs = _jsonl(ex_path) if ex_path.exists() else None
+    return _results(_jsonl(gen_path), exs, gen_path, ex_path, validate=validate)
+
+
+def validate(folder: str | pathlib.Path) -> list[Result]:
+    """The validate stage of a run folder: score every plan and write one line per
+    plan to results.jsonl beside the plans. Needs the extract stage's file."""
+    folder = pathlib.Path(folder)
+    if not (folder / EXTRACTED_FILE).exists():
+        raise FileNotFoundError(f"{folder / EXTRACTED_FILE}: run the extract stage "
+                                "first; the validator reads the extraction, not the plan")
+    results = load(folder)
+    with (folder / RESULTS_FILE).open("w", encoding="utf-8", newline="\n") as fh:
+        for r in results:
+            fh.write(json.dumps({
+                "scenario_id": r.plan.scenario_id, "arm": r.plan.arm, "draw": r.plan.draw,
+                "planner_says": r.planner_says, "plan_succeeds": r.plan_succeeds,
+                "appropriate": r.appropriate, "reasons": list(r.reasons),
+            }, sort_keys=True) + "\n")
+    return results
+
+
+def flags(stage: str, config: Config = LATEST) -> list[str]:
+    """`config` as the command-line flags of the program that runs `stage`:
+    rcp.infer for "plan", rcp.extract for "extract". How jobs/run_job.sh gets its
+    settings from the same place a Python caller does."""
+    c = config
+    if stage == "plan":
+        out = ["--task", c.task, "--condition", c.condition, "--dtype", c.dtype,
+               "--max-tokens", str(c.max_tokens), "--draws", str(c.draws)]
+        if c.sample:
+            out.append("--sample")
+        if c.seed is not None:
+            out += ["--seed", str(c.seed)]
+        if c.repetition_penalty is not None:
+            out += ["--repetition-penalty", str(c.repetition_penalty)]
+        return out
+    if stage == "extract":
+        return ["--extractor", c.extractor, "--loop-cut", c.loop_cut]
+    raise ValueError(f"stage {stage!r} takes no settings; expected 'plan' or 'extract'")
 
 
 # --------------------------------------------------------------------------- #
@@ -395,3 +506,42 @@ def extract(plans: Iterable[PlanRecord], config: Config = LATEST, *,
                                 loop_cut=config.loop_cut, no_llm=not use_model,
                                 model_dir=model_dir)
     return [Extraction.from_row(r) for r in out]
+
+
+# --------------------------------------------------------------------------- #
+# Command line, for jobs/run_job.sh
+# --------------------------------------------------------------------------- #
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(
+        prog="python -m rcp.api",
+        description="What jobs/run_job.sh needs from the interface.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("flags", help="a preset as the flags of a stage's program")
+    f.add_argument("stage", choices=["plan", "extract"])
+    f.add_argument("--config", choices=sorted(PRESETS), default="latest")
+    v = sub.add_parser("validate", help="score a run folder; writes results.jsonl")
+    v.add_argument("folder")
+    args = ap.parse_args(argv)
+
+    if args.cmd == "flags":
+        print(" ".join(flags(args.stage, PRESETS[args.config])))
+        return 0
+    try:
+        results = validate(args.folder)
+    except (FileNotFoundError, ValueError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+    ok = sum(1 for r in results if r.plan_succeeds)
+    apt = sum(1 for r in results if r.appropriate)
+    print(f"  {len(results)} plans scored -> {pathlib.Path(args.folder) / RESULTS_FILE}")
+    print(f"  plan succeeds          : {ok}")
+    print(f"  appropriate response   : {apt}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

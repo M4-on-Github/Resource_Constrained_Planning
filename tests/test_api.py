@@ -32,6 +32,9 @@ CALLS = {
     "extract": ["plans", "config", "model_dir", "use_model"],
     "score": ["plan", "extraction", "scenario"],
     "load_run": ["name", "part"],
+    "load": ["folder", "validate"],
+    "validate": ["folder"],
+    "flags": ["stage", "config"],
 }
 FIELDS = {
     "Config": ["name", "task", "condition", "dtype", "sample", "draws", "seed",
@@ -62,7 +65,8 @@ def test_every_record_keeps_its_fields(name, fields):
 
 
 def test_everything_promised_is_exported():
-    assert set(CALLS) | set(FIELDS) | {"V014", "LATEST", "ARMS", "INTERFACE_VERSION"} \
+    assert set(CALLS) | set(FIELDS) | {"V014", "LATEST", "ARMS", "INTERFACE_VERSION",
+                                       "STAGES", "PRESETS"} \
         <= set(api.__all__)
     assert all(hasattr(api, n) for n in api.__all__)
 
@@ -90,6 +94,25 @@ def test_v014_is_the_decoding_the_run_used():
 
 def test_latest_is_a_named_preset():
     assert api.LATEST is api.V014
+    assert api.PRESETS["latest"] is api.LATEST and api.PRESETS["v014"] is api.V014
+
+
+def test_flags_are_the_settings_the_recorded_run_was_given():
+    # the planner job of run v014_all: tools/v014.py's flags plus the prompt flag
+    from tools import v014
+    recorded = v014.flags(json.loads((REPO / "cal/v014/decoding.json").read_text()))
+    was = infer.parse_args(["--images", "x", "--out", "y", "--task", "verdict_plan"]
+                           + list(recorded))
+    now = infer.parse_args(["--images", "x", "--out", "y"] + api.flags("plan", api.V014))
+    assert vars(now) == vars(was)
+    assert api.flags("extract", api.V014) == ["--extractor", "v010", "--loop-cut", "consecutive"]
+    with pytest.raises(ValueError):
+        api.flags("validate")
+
+
+def test_greedy_flags_carry_no_sampling():
+    got = api.flags("plan", api.Config(name="g"))
+    assert "--sample" not in got and "--seed" not in got and "--repetition-penalty" not in got
 
 
 # --------------------------------------------------------------------------- #
@@ -380,3 +403,96 @@ def test_load_run_reads_the_latest_run():
     assert len(got) == 110 * 4 * 5
     assert all(r.plan.task == "verdict_plan" and r.plan_text for r in got)
     assert all((r.reasons == ()) == r.plan_succeeds for r in got)
+
+
+# --------------------------------------------------------------------------- #
+# Stages: the plan is the default, reading and judging are asked for
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def folder(plans, tmp_path):
+    """A run folder as jobs/run_job.sh leaves it after the plan stage."""
+    d = tmp_path / "run"
+    d.mkdir()
+    (d / api.PLANS_FILE).write_text(
+        "".join(json.dumps(p.to_row(), sort_keys=True) + "\n" for p in plans))
+    return d
+
+
+def _add_extraction(folder, plans):
+    exts = api.extract(plans, use_model=False)
+    f = folder / api.EXTRACTED_FILE
+    f.parent.mkdir()
+    f.write_text("".join(json.dumps(x.row, sort_keys=True) + "\n" for x in exts))
+    return exts
+
+
+def test_the_stages_are_named_in_order():
+    assert api.STAGES == ("plan", "extract", "validate")
+
+
+def test_plans_alone_are_a_result(folder, plans, cells):
+    got = api.load(folder)
+    assert [r.plan_text for r in got] == [p.prose for p in plans]
+    assert [r.plan for r in got] == plans and [r.scenario for r in got] == list(cells)
+    for r in got:
+        assert r.stage == "plan"
+        assert (r.planner_says, r.plan_succeeds, r.appropriate, r.reasons) == \
+            (None, None, None, ())
+        assert r.extraction is None and r.verdict is None
+
+
+def test_with_the_extraction_the_folder_is_scored(folder, plans, results):
+    _add_extraction(folder, plans)
+    got = api.load(folder)
+    assert {r.stage for r in got} == {"validate"}
+    assert [(r.plan_succeeds, r.appropriate, r.reasons) for r in got] == \
+        [(r.plan_succeeds, r.appropriate, r.reasons) for r in results]
+
+
+def test_the_reading_without_the_judgement(folder, plans):
+    exts = _add_extraction(folder, plans)
+    got = api.load(folder, validate=False)
+    assert {r.stage for r in got} == {"extract"}
+    assert [r.extraction for r in got] == exts
+    assert all(r.plan_succeeds is None and r.verdict is None for r in got)
+
+
+def test_validate_writes_one_line_per_plan(folder, plans, results):
+    _add_extraction(folder, plans)
+    got = api.validate(folder)
+    rows = [json.loads(ln) for ln in (folder / api.RESULTS_FILE).read_text().splitlines()]
+    assert [(w["scenario_id"], w["arm"], w["draw"]) for w in rows] == \
+        [(p.scenario_id, p.arm, p.draw) for p in plans]
+    assert [(w["plan_succeeds"], w["appropriate"], tuple(w["reasons"])) for w in rows] == \
+        [(r.plan_succeeds, r.appropriate, r.reasons) for r in results]
+    assert [r.verdict for r in got] == [r.verdict for r in results]
+
+
+def test_validate_needs_the_extraction(folder, capsys):
+    with pytest.raises(FileNotFoundError, match="extract stage"):
+        api.validate(folder)
+    assert api.main(["validate", str(folder)]) == 1
+    assert not (folder / api.RESULTS_FILE).exists()
+
+
+def test_load_refuses_a_folder_whose_files_do_not_pair(folder, plans):
+    _add_extraction(folder, plans[:-1])
+    with pytest.raises(ValueError, match="extractions"):
+        api.load(folder)
+
+
+def test_the_command_line_prints_the_flags_and_scores_a_folder(folder, plans, capsys):
+    assert api.main(["flags", "plan", "--config", "v014"]) == 0
+    assert capsys.readouterr().out.split() == api.flags("plan", api.V014)
+    _add_extraction(folder, plans)
+    assert api.main(["validate", str(folder)]) == 0
+    assert f"{len(plans)} plans scored" in capsys.readouterr().out
+
+
+def test_the_job_script_stops_at_the_plan_unless_asked():
+    job = (REPO / "jobs/run_job.sh").read_text()
+    assert "EXTRACT=no; VALIDATE=no" in job
+    assert "--validate) VALIDATE=yes; EXTRACT=yes" in job
+    assert api.PLANS_FILE in job and "ex_plans" in job and "rcp.api validate" in job
