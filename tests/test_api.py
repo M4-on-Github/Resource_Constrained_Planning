@@ -35,6 +35,7 @@ CALLS = {
     "load": ["folder", "validate"],
     "validate": ["folder"],
     "flags": ["stage", "config"],
+    "split": ["results", "by"],
 }
 FIELDS = {
     "Config": ["name", "task", "condition", "dtype", "sample", "draws", "seed",
@@ -496,3 +497,45 @@ def test_the_job_script_stops_at_the_plan_unless_asked():
     assert "EXTRACT=no; VALIDATE=no" in job
     assert "--validate) VALIDATE=yes; EXTRACT=yes" in job
     assert api.PLANS_FILE in job and "ex_plans" in job and "rcp.api validate" in job
+
+
+# --------------------------------------------------------------------------- #
+# Separable by configuration and seed
+# --------------------------------------------------------------------------- #
+
+
+def test_results_split_by_prompt_and_seed(cells, fake_planner):
+    root, _ = fake_planner
+    a = list(api.plan(cells, root, dataclasses.replace(api.V014, draws=2), model_dir="/m"))
+    b = list(api.plan(cells, root, dataclasses.replace(api.V014, draws=2, task="plan"),
+                      model_dir="/m"))
+    exts = api.extract(a + b, use_model=False)
+    rs = [api.score(p, x, corpus.by_key()[p.key]) for p, x in zip(a + b, exts)]
+    got = api.split(rs, ("task", "seed"))
+    assert list(got) == [("verdict_plan", 20261101), ("verdict_plan", 20261102),
+                         ("plan", 20261101), ("plan", 20261102)]
+    assert all(len(v) == len(cells) for v in got.values())
+    assert sum(len(v) for v in got.values()) == len(rs)
+    assert set(api.split(rs, ("decoding", "loop_cut", "stage"))) == \
+        {(json.dumps(a[0].decoding, sort_keys=True), "consecutive", "validate")}
+    with pytest.raises(ValueError):
+        api.split(rs, ("prose",))
+
+
+def test_every_results_line_says_which_config_and_seed(folder, plans):
+    _add_extraction(folder, plans)
+    api.validate(folder)
+    rows = [json.loads(ln) for ln in (folder / api.RESULTS_FILE).read_text().splitlines()]
+    for w, p in zip(rows, plans):
+        assert set(api.KEYS) <= set(w)
+        assert (w["task"], w["condition"], w["seed"], w["draw"], w["decoding"], w["run_id"]) == \
+            (p.task, p.condition, p.seed, p.draw, p.decoding, p.run_id)
+        assert w["loop_cut"] == "consecutive"
+
+
+def test_the_frozen_run_separates_into_its_five_seeds():
+    if not (REPO / "results/v014_all/verdict_plan.jsonl").exists():
+        pytest.skip("run v014_all is not on this disk")
+    got = api.split(api.load_run("v014_all", "verdict_plan"))
+    assert list(got) == [("verdict_plan", "blind", 20261101 + i) for i in range(5)]
+    assert {len(v) for v in got.values()} == {440}

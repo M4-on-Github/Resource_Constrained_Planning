@@ -69,7 +69,7 @@ __all__ = [
     "INTERFACE_VERSION", "ARMS", "Config", "V014", "LATEST",
     "PlanRecord", "Extraction", "Result", "Scenario", "ExtractedPlan", "Verdict",
     "image_ids", "scenario", "prompt", "plan", "extract", "score", "load_run",
-    "STAGES", "PRESETS", "load", "validate", "flags",
+    "STAGES", "PRESETS", "load", "validate", "flags", "KEYS", "split",
 ]
 
 INTERFACE_VERSION = 1
@@ -414,11 +414,47 @@ def validate(folder: str | pathlib.Path) -> list[Result]:
     with (folder / RESULTS_FILE).open("w", encoding="utf-8", newline="\n") as fh:
         for r in results:
             fh.write(json.dumps({
-                "scenario_id": r.plan.scenario_id, "arm": r.plan.arm, "draw": r.plan.draw,
+                **{k: _key(r, k) for k in KEYS},
                 "planner_says": r.planner_says, "plan_succeeds": r.plan_succeeds,
                 "appropriate": r.appropriate, "reasons": list(r.reasons),
             }, sort_keys=True) + "\n")
     return results
+
+
+#: What a result can be told apart by: which scenario, which prompt, which
+#: decoding, which draw and seed, which reading, which job. Every line of
+#: results.jsonl carries all of them, so the file separates on its own.
+KEYS = ("scenario_id", "arm", "task", "condition", "dtype", "decoding", "max_tokens",
+        "draw", "seed", "loop_cut", "run_id")
+
+
+def _key(r: Result, name: str):
+    if name == "loop_cut":      # a setting of the reading, so None before it
+        return r.extraction.row.get("loop_cut") if r.extraction is not None else None
+    if name == "stage":
+        return r.stage
+    return getattr(r.plan, name)
+
+
+def split(results: Iterable[Result],
+          by: tuple[str, ...] = ("task", "condition", "seed")) -> dict[tuple, list[Result]]:
+    """Results grouped by any of `KEYS` (or "stage"), in first-seen order.
+
+        for (task, seed), rs in api.split(results, ("task", "seed")).items(): ...
+
+    Every plan records the prompt, the decoding and the seed it was written
+    under, so results from several runs can be pooled and taken apart again.
+    A decoding is a dict; it is keyed by its sorted JSON text.
+    """
+    for name in by:
+        if name not in KEYS and name != "stage":
+            raise ValueError(f"cannot split by {name!r}; expected any of {KEYS + ('stage',)}")
+    out: dict[tuple, list[Result]] = {}
+    for r in results:
+        k = tuple(json.dumps(v, sort_keys=True) if isinstance(v, dict) else v
+                  for v in (_key(r, name) for name in by))
+        out.setdefault(k, []).append(r)
+    return out
 
 
 def flags(stage: str, config: Config = LATEST) -> list[str]:
