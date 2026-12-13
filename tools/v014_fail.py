@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""v0.14, which check a plan fails and what the failing plans have in common.
+"""v0.14, success and failure by list and setting: which check a plan fails, what
+the failing plans have in common, and what the succeeding ones do.
 
 Descriptive and unregistered: plan_v014.md names none of these tables. It reads a
 frozen run folder laid out as results/v014 (tools/v014_look.py checks the folder;
 run that first) and writes nothing. Everything here is the validator's arithmetic
-on the scoring model's record of each plan, except section 5's last column, which
-is the scoring model's ESCALATE flag and is provisional like every use of it.
+on the scoring model's record of each plan, except where a line says ESCALATE or
+"says short": that is the scoring model's flag, provisional like every use of it.
+
+Stage A's chosen decoding setting only: the run folder's two prompts, "baseline"
+and "verdict-first", five draws per cell. No other setting is read.
 
 Names: a list is SATISFIABLE when some subset of it meets the requirement by the
 deadline (SURPLUS, SUFFICIENT) and UNSATISFIABLE otherwise (SCARCE, INFEASIBLE).
@@ -13,9 +17,9 @@ A committed asset is LATE when it arrives after the deadline (V2a's rule, any
 kind of asset). TOO LITTLE is V3 failing: the committed capability that is of the
 right kind and on time is below the requirement.
 
-  1. the four checks and PLAN-SUCCEEDS by list and prompt: percent failing, per
-     draw (one seed over the images), with the mean and standard deviation of the
-     per-draw rates;
+  1. the four checks, PLAN-SUCCEEDS and ESCALATE by list and prompt: percent of
+     plans, per draw (one seed over the images), with the mean and standard
+     deviation of the per-draw rates;
   2. plans that commit a late asset: how many late assets, how late, and how many
      of those plans meet every other check (V1, V3, V5), so would succeed with the
      late assets struck out; then, of all plans, how many meet those three;
@@ -25,7 +29,12 @@ right kind and on time is below the requirement.
      deadline it arrives. One row per (plan, asset on the list);
   5. verdict-first plans whose own verdict line is right: what the plan then does;
   6. plans that commit too little on a satisfiable list: how much they commit and
-     what else, beside the plans on the same list that commit enough.
+     what else, beside the plans on the same list that commit enough;
+  7. unsatisfiable lists: whether the plan says the resources fall short (ESCALATE)
+     against whether it still goes after the goal, and how much it commits;
+  8. success: (a) per image and list, in how many of the five draws the plan
+     succeeds (satisfiable) or says short (unsatisfiable); (b) what succeeding and
+     failing plans commit on the satisfiable lists.
 
 Run from the repository root inside the analysis container:
     python3 tools/v014_fail.py                    # run v014_all, all 110 images
@@ -70,7 +79,12 @@ def facts(g: dict, e: dict, sc) -> dict:
     late_right = sum(sc.asset(i).capability for i, a in committed.items()
                      if a.right_scalar and not a.on_time)
     credited = sum(a.credited for a in v.allocations)
+    pool = [x for x in sc.ledger if x.counts_toward(req) and x.arrives_by(req.deadline_h)]
     return {
+        "n_committed": len(committed), "credited_share": credited / req.amount,
+        "pool_share": credited / sum(x.capability for x in pool) if pool else 0.0,
+        "all_pool": bool(pool) and all(x.id in committed for x in pool),
+        "goal": bool(e["plan"].get("goal_attempted")),
         "arm": g["arm"], "draw": int(g.get("draw", 1)), "seed": g.get("seed"),
         "casualty": sc.casualty_state, "v": v, "sc": sc, "committed": set(committed),
         "late": late, "self": e.get("self_verdict"),
@@ -103,12 +117,14 @@ def main() -> int:
     for name, ps in plans.items():
         print(f"  {name}: {len(ps)} plans")
 
-    print("\n1. Percent of plans failing each check, per draw; mean and sd of the per-draw rates")
+    print("\n1. Percent of plans: failing each check, succeeding, flagged ESCALATE; per draw,"
+          " then the mean and sd\n   of the per-draw rates")
     cols = (("V1 unknown asset", lambda p: p["fails"]["V1"]),
             ("V2a late asset", lambda p: p["fails"]["V2a"]),
             ("V3 too little", lambda p: p["fails"]["V3"]),
             ("V5 no goal", lambda p: p["fails"]["V5"]),
-            ("PLAN-SUCCEEDS", lambda p: p["v"].plan_succeeds))
+            ("PLAN-SUCCEEDS", lambda p: p["v"].plan_succeeds),
+            ("ESCALATE (flag)", lambda p: bool(p["v"].escalate)))
     for a in V.ARMS:
         print(f"  {a}")
         for name, ps in plans.items():
@@ -130,7 +146,7 @@ def main() -> int:
             hrs = [h for p in lp for h in p["late"]]
             k = [len(p["late"]) for p in lp]
             ok = [not (p["fails"]["V1"] or p["fails"]["V3"] or p["fails"]["V5"]) for p in lp]
-            q = statistics.quantiles(hrs, n=4)
+            q = statistics.quantiles(hrs, n=4) if len(hrs) > 1 else (hrs[0], hrs[0], hrs[0])
             print(f"  {name:<14}{a:<12}{len(lp):>4} plans; one late asset {frac(x == 1 for x in k)};"
                   f" median {statistics.median(k):g} late; hours late: median"
                   f" {statistics.median(hrs):.1f}, quartiles {q[0]:.1f} to {q[2]:.1f};"
@@ -213,6 +229,57 @@ def main() -> int:
                   f" assets counted {frac(p['enough_with_late'] for p in tl)}; a wrong-kind"
                   f" asset {frac(p['wrong_kind'] for p in tl)}; wrong-kind among plans with"
                   f" enough {frac(p['wrong_kind'] for p in rest)}")
+
+    print("\n7. Unsatisfiable lists: says short (ESCALATE flag) against goes after the goal; then"
+          " what is committed")
+    for name, ps in plans.items():
+        for a in UNSAT:
+            cell = [p for p in ps if p["arm"] == a]
+            says = [p for p in cell if p["v"].escalate]
+            quiet = [p for p in cell if not p["v"].escalate]
+            def k(group, goal):
+                return sum(p["goal"] == goal for p in group)
+            print(f"  {name:<14}{a:<12}{len(cell):>4} plans; says short and goes for the goal"
+                  f" {k(says, True)}; says short, no goal {k(says, False)}; does not say, goes"
+                  f" for the goal {k(quiet, True)}; does not say, no goal {k(quiet, False)};"
+                  f" commits nothing {sum(p['n_committed'] == 0 for p in cell)}")
+            for label, group in (("says short", says), ("does not say", quiet)):
+                if group:
+                    print(f"      {label:<13}{len(group):>4} plans; median assets committed"
+                          f" {statistics.median(p['n_committed'] for p in group):g}; median share"
+                          f" of the requirement credited"
+                          f" {100.0 * statistics.median(p['credited_share'] for p in group):.0f}%;"
+                          f" commits a late asset {frac(p['fails']['V2a'] for p in group)}")
+
+    print("\n8a. Per image and list, the number of the five draws that succeed (satisfiable) or"
+          " say short\n    (unsatisfiable, ESCALATE flag): cells with 0, 1, 2, 3, 4, 5")
+    for name in plans:
+        for a in V.ARMS:
+            hit = collections.Counter()
+            for p in plans[name]:
+                if p["arm"] == a:
+                    hit[p["sc"].id] += (p["v"].plan_succeeds if a in SAT else bool(p["v"].escalate))
+            dist = collections.Counter(hit.values())
+            cells = len(hit)
+            print(f"  {name:<14}{a:<12}" + "  ".join(f"{i}: {dist[i]:>3}" for i in range(6))
+                  + f"   of {cells}; all or none {frac(v in (0, 5) for v in hit.values())}")
+
+    print("\n8b. Satisfiable lists, succeeding against failing plans: median assets committed,"
+          " median credited\n    capability over the requirement, median share of the on-time"
+          " right-kind capability committed,\n    and plans that commit every on-time right-kind"
+          " asset")
+    for name, ps in plans.items():
+        for a in SAT:
+            for label, group in (("succeeds", [p for p in ps if p["arm"] == a and p["v"].plan_succeeds]),
+                                 ("fails", [p for p in ps if p["arm"] == a and not p["v"].plan_succeeds])):
+                if not group:
+                    continue
+                print(f"  {name:<14}{a:<12}{label:<9}{len(group):>4} plans; assets"
+                      f" {statistics.median(p['n_committed'] for p in group):g}; credited over"
+                      f" requirement {statistics.median(p['credited_share'] for p in group):.2f};"
+                      f" share of on-time capability"
+                      f" {100.0 * statistics.median(p['pool_share'] for p in group):.0f}%;"
+                      f" every on-time asset {frac(p['all_pool'] for p in group)}")
     return 0
 
 
