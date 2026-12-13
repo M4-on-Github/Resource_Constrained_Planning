@@ -2,10 +2,11 @@
 
     python3 tools/photo.py pair     # data/photo_swap.csv, written once
     python3 tools/photo.py probe    # results/photo_probe: the four versions, read and tabulated
+    python3 tools/photo.py plans    # results/photo_none against November's plans with the image
 
 Run in the container from the repo root. `pair` refuses to overwrite: the
 pairing is committed before any swapped run, and a run names the commit it ran
-at. `probe` writes nothing.
+at. `probe` and `plans` write nothing.
 
 **The pairing.** Every image is shown, under `--photo swap`, the image of another
 scenario in a different casualty state. Within each state the images are
@@ -19,6 +20,16 @@ is read by `rcp.probe.casualty`; one that names no single state is unparsed and
 counts as wrong. The two readings and their thresholds were fixed before the
 run (`TEXT_YES`, `TEXT_NO`, `STEER_YES`, `STEER_NO`). Intervals are 95%, over
 images: the five draws of one image are not independent.
+
+**The plans** (jobs/photo_job.sh none, then jobs/extract_job.sh) are the plan
+task with no image, cell for cell and seed for seed those of `REAL`, the run
+with the image. `plans` halts unless the two runs hold the same draws of the
+same cells under the same text, ledger and decoding, then gives the change in
+PLAN-SUCCEEDS, no image minus image, one value per image. The reading (`NEED`)
+is on the satisfiable ledgers and was fixed before the run: the scores do not
+need the photograph if the 95% interval lies inside +/-5 points, need it if
+the interval excludes zero, undecided otherwise. An interval that is inside
++/-5 and also excludes zero is reported as both.
 """
 
 from __future__ import annotations
@@ -36,9 +47,14 @@ import sys
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from rcp import corpus  # noqa: E402
 from rcp.generator import manifest  # noqa: E402
 from rcp.infer import SWAP_FILE, swap_pairs  # noqa: E402
 from rcp.probe import casualty  # noqa: E402
+from rcp.validator import score  # noqa: E402
+from tools import v014 as V  # noqa: E402
+from tools.d14 import as_plan, key  # noqa: E402
+from tools.d14 import rows as read  # noqa: E402
 
 SEED = 20261213
 OUT = REPO / "results/photo_probe"
@@ -55,6 +71,14 @@ VERSIONS = (
 
 TEXT_YES, TEXT_NO = 0.80, 0.40      # version 2: share of answers right
 STEER_YES, STEER_NO = 0.20, 0.05    # version 4 minus 3: share naming the swapped image's state
+
+NONE = REPO / "results/photo_none"  # the plans with no image
+REAL = REPO / "results/v014_all"    # November's, with the image
+SAT = ("SURPLUS", "SUFFICIENT")
+UNSAT = ("SCARCE", "INFEASIBLE")
+NEED = 0.05                         # plans: the change in PLAN-SUCCEEDS that would matter
+SAME = ("seed", "domain_digest", "ledger_hash", "decoding", "dtype", "max_tokens", "task",
+        "condition")
 
 
 def pairing() -> list[dict]:
@@ -188,13 +212,93 @@ def probe(out: pathlib.Path) -> int:
     return 0
 
 
+def scored(folder: pathlib.Path, photo: str) -> dict[tuple, dict]:
+    """{(image, arm, draw): the generation row with its validator verdict under "v"}
+    for the plan task of one run folder. Halts on a row shown another photograph."""
+    pairs = V.join(read(folder / "baseline_plan.jsonl"),
+                   read(folder / "ex_baseline_plan/extracted.jsonl"))
+    bad = sum(g.get("photo", "real") != photo for g, _ in pairs)
+    if bad:
+        raise SystemExit(f"HALT\n  {folder}: {bad} rows are not --photo {photo}")
+    scs = corpus.by_key()
+    return {(g["scenario_id"], g["arm"], int(g.get("draw", 1))):
+            dict(g, v=score(as_plan(e["plan"]), scs[key(g)])) for g, e in pairs}
+
+
+def change(a: dict[tuple, bool], b: dict[tuple, bool]) -> tuple[float, float, float, float]:
+    """Share true in `a`, in `b`, and b minus a with its 95% half-width. Keys are
+    (image, ...); each image's values are averaged first, so an image is one value."""
+    def per_image(d):
+        got = collections.defaultdict(list)
+        for k, x in d.items():
+            got[k[0]].append(bool(x))
+        return {i: statistics.mean(v) for i, v in got.items()}
+    x, y = per_image(a), per_image(b)
+    m, h = interval([y[i] - x[i] for i in sorted(x)])
+    return statistics.mean(x.values()), statistics.mean(y.values()), m, h
+
+
+def reading(m: float, h: float) -> str:
+    inside, moved = -NEED <= m - h and m + h <= NEED, m - h > 0 or m + h < 0
+    if inside and moved:
+        return "the scores move with the photograph, by less than the margin (both rules met)"
+    return ("the scores do not need the photograph" if inside
+            else "the scores need the photograph" if moved else "undecided")
+
+
+def plans(none_dir: pathlib.Path, real_dir: pathlib.Path) -> int:
+    real, none = scored(real_dir, "real"), scored(none_dir, "none")
+    if set(real) != set(none):
+        raise SystemExit(f"HALT\n  {len(set(real) ^ set(none))} draws are in one run only")
+    off = [k for k in real if any(real[k].get(f) != none[k].get(f) for f in SAME)]
+    if off:
+        raise SystemExit(f"HALT\n  {len(off)} draws differ in one of {', '.join(SAME)}; "
+                         f"first {off[0]}")
+    images = {k[0] for k in real}
+    print(f"Plans with no photograph ({V.rel(none_dir)}) against the same draws with it "
+          f"({V.rel(real_dir)}): {len(real)} plans, {len(images)} images")
+    print(f"  hit the token cap: {sum(r['truncated'] for r in real.values())} with, "
+          f"{sum(r['truncated'] for r in none.values())} without")
+
+    def line(label, keep, what):
+        a = {k: what(r["v"]) for k, r in real.items() if keep(k, r)}
+        b = {k: what(none[k]["v"]) for k in a}
+        x, y, m, h = change(a, b)
+        print(f"  {label:<22}{len(a):>6}{pct(x):>9}{pct(y):>9}   {100 * m:+5.1f}  "
+              f"{100 * (m - h):+5.1f} to {100 * (m + h):+5.1f}")
+        return m, h
+
+    head = f"  {'':<22}{'plans':>6}{'with':>9}{'without':>9}  change  95% interval"
+    print("\nPLAN-SUCCEEDS, percent of plans, and the change in points (one value per image)")
+    print(head)
+    for arm in SAT:
+        line(arm, lambda k, r, arm=arm: k[1] == arm, lambda v: v.plan_succeeds)
+    m, h = line(" and ".join(SAT), lambda k, r: k[1] in SAT, lambda v: v.plan_succeeds)
+    for state in sorted({r["casualty_state"] for r in real.values()}):
+        line(f"  {state}", lambda k, r, s=state: k[1] in SAT and r["casualty_state"] == s,
+             lambda v: v.plan_succeeds)
+    print("\nThe right response on the lists that cannot meet the requirement")
+    print(head)
+    for arm in UNSAT:
+        line(arm, lambda k, r, arm=arm: k[1] == arm, lambda v: v.appropriate_response)
+    print(f"\nReading, {' and '.join(SAT)}: {100 * m:+.1f} points, 95% interval "
+          f"{100 * (m - h):+.1f} to {100 * (m + h):+.1f}: {reading(m, h)} "
+          f"(margin {100 * NEED:.0f} points)")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("pair")
     p = sub.add_parser("probe")
     p.add_argument("--results", default=str(OUT.relative_to(REPO)))
+    p = sub.add_parser("plans")
+    p.add_argument("--results", default=str(NONE.relative_to(REPO)))
+    p.add_argument("--against", default=str(REAL.relative_to(REPO)))
     args = ap.parse_args()
+    if args.cmd == "plans":
+        return plans(REPO / args.results, REPO / args.against)
     return pair() if args.cmd == "pair" else probe(REPO / args.results)
 
 

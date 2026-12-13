@@ -161,3 +161,19 @@ def test_the_job_runs_the_four_versions_the_table_reads():
     script = (REPO / "jobs/photo_job.sh").read_text(encoding="utf-8")
     asked = re.findall(r"^\s+ask (\S+)\s+(\S+)\s+(\S+)\s+\"\$@\"$", script, re.MULTILINE)
     assert asked == [(name, which, condition) for _, name, which, condition in photo.VERSIONS]
+
+
+def test_the_change_is_one_value_per_image_however_many_draws_it_has():
+    with_photo = {("A", "SURPLUS", d): d <= 2 for d in (1, 2, 3, 4)} | {("B", "SURPLUS", 1): True}
+    without = {("A", "SURPLUS", d): False for d in (1, 2, 3, 4)} | {("B", "SURPLUS", 1): True}
+    x, y, m, h = photo.change(with_photo, without)
+    assert (x, y, m) == (0.75, 0.5, -0.25)   # A falls from 1/2 to 0, B stays at 1
+    assert h == pytest.approx(1.96 * 0.5 / 2)
+
+
+@pytest.mark.parametrize("m, h, says", [
+    (0.0, 0.032, "do not need"), (0.01, 0.06, "undecided"), (-0.12, 0.04, "the scores need"),
+    (-0.04, 0.032, "the scores need"), (0.03, 0.015, "both rules met")])
+def test_the_reading_of_the_change_in_plan_success(m, h, says):
+    assert says in photo.reading(m, h)
+
