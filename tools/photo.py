@@ -209,6 +209,26 @@ def probe(out: pathlib.Path) -> int:
           f"(at least {100 * STEER_YES:.0f} / at most {100 * STEER_NO:.0f})")
     m, _ = share(swapped, lambda r: r["said"] == r["casualty_state"])
     print(f"Version 4, answers naming the text's state: {pct(m)}")
+    print(f"\n  Version 4 by the state of the photograph shown\n    {'shown':<12}{'answers':>8}"
+          + "".join(f"{s:>10}" for s in states))
+    for shown in states:
+        said = collections.Counter(r["said"] for r in swapped
+                                   if shown_state[pairs[r["scenario_id"]]] == shown)
+        n = sum(said.values())
+        print(f"    {shown:<12}{n:>8}" + "".join(f"{pct(said[s] / n):>10}" for s in states))
+
+    scs = list(corpus.by_key().values())
+    needs = {sc.casualty_state: sc.requirement for sc in scs}
+    print("\nWhy the text gives the state away: scenarios (all four ledgers) whose requirement is\n"
+          "in each state's quantity, then whose ledger holds an asset rated in it")
+    print(f"    {'state':<12}{'scenarios':>10}"
+          + "".join(f"{needs[s].quantity[:14]:>16}" for s in states) * 2)
+    for own in states:
+        cell = [sc for sc in scs if sc.casualty_state == own]
+        line = [sum(sc.requirement.quantity == needs[s].quantity for sc in cell) for s in states]
+        line += [sum(any(a.counts_toward(needs[s]) for a in sc.ledger) for sc in cell)
+                 for s in states]
+        print(f"    {own:<12}{len(cell):>10}" + "".join(f"{n:>16}" for n in line))
     return 0
 
 
