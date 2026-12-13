@@ -246,10 +246,7 @@ def _load_scenarios(path: str | pathlib.Path | None = None) -> dict[str, Scenari
     """
     from . import corpus
 
-    if path is None:
-        return corpus.by_key()
-    p = pathlib.Path(path)
-    return {f"{s.id}/{s.arm}": s for s in corpus.load(p, p.with_suffix(".sha256"))}
+    return corpus.by_key() if path is None else corpus.by_key(pathlib.Path(path))
 
 
 def check_ledger_hashes(rows: list[dict], scenarios: dict[str, Scenario],

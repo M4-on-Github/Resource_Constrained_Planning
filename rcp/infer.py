@@ -198,8 +198,8 @@ def shown(ids: set[str], photo: str) -> dict[str, str | None]:
     raise ValueError(f"unknown photo {photo!r}; expected one of {PHOTOS}")
 
 
-def corpus(limit: int | None = None,
-           arms: tuple[str, ...] = ARMS) -> list[Scenario]:
+def corpus(limit: int | None = None, arms: tuple[str, ...] = ARMS,
+           path: pathlib.Path = frozen.CORPUS_FILE) -> list[Scenario]:
     """The corpus, ordered image-major then by §7.2's arm order.
 
     Image-major matters for a partial run: `--limit 40` is then 10 complete images
@@ -209,6 +209,9 @@ def corpus(limit: int | None = None,
     `arms` narrows to a single arm for the disclosure experiment, which is run at
     `SUFFICIENT` only. `--limit` divides by the number of arms actually requested,
     so the "keeps arms complete" property holds for one arm as well as four.
+
+    `path` is the frozen study corpus or another frozen one over the same images
+    (data/corpus_mixed.jsonl), checked against the sha256 beside it.
     """
     bad = [a for a in arms if a not in ARMS]
     if bad:
@@ -218,7 +221,7 @@ def corpus(limit: int | None = None,
         rows = rows[:max(1, limit // len(arms))]
     # The frozen corpus, not a regeneration (rcp.corpus): the ledger the planner
     # sees must be byte-for-byte the one extraction scores against.
-    by_key = frozen.by_key()
+    by_key = frozen.by_key(path)
     out = []
     for img, _, _ in rows:
         for arm in arms:
@@ -230,7 +233,8 @@ def corpus(limit: int | None = None,
 
 def done_keys(path: pathlib.Path, digest: str | None = None, *,
               dtype: str | None = None, dec: dict | None = None,
-              seed: int | None = None, photo: str | None = None) -> set[str]:
+              seed: int | None = None, photo: str | None = None,
+              ledgers: dict[str, str] | None = None) -> set[str]:
     """Draw keys already present in an output file, for `--resume`.
 
     A key is `scenario_id/arm#draw` (`draw_key`). A row with no `draw` field is
@@ -249,7 +253,9 @@ def done_keys(path: pathlib.Path, digest: str | None = None, *,
     file already holds and pool one sample as two draws. Given `photo`, so is a
     row written under another `--photo`: the digest cannot tell those apart,
     because the text is the same. A row without the field predates it and was
-    shown its own image.
+    shown its own image. Given `ledgers` (`{cell: ledger_hash}` of this run's
+    corpus), so is a row written against another ledger for its cell: resuming
+    under another `--corpus` would pool plans for two ledgers under one key.
     """
     if not path.exists():
         return set()
@@ -278,6 +284,11 @@ def done_keys(path: pathlib.Path, digest: str | None = None, *,
             raise ValueError(
                 f"{path} holds rows written under --photo {r.get('photo', 'real')}, "
                 f"not {photo}; write this run to its own file")
+        cell = f"{r.get('scenario_id')}/{r.get('arm')}"
+        if ledgers is not None and r.get("ledger_hash") not in (None, ledgers.get(cell)):
+            raise ValueError(
+                f"{path} holds a plan for {cell} written against another ledger; "
+                "resume a run with its own --corpus")
         draw = int(r.get("draw", 1))
         if seed is not None and r.get("seed") != draw_seed(seed, draw):
             raise ValueError(
@@ -447,6 +458,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "image; 'none' attaches nothing; 'swap' attaches another "
                          "scenario's image, by data/photo_swap.csv. The text does not "
                          "change. Recorded per row; --resume refuses a file under another")
+    ap.add_argument("--corpus", default=str(frozen.CORPUS_FILE),
+                    help="frozen corpus JSONL the ledgers are read from, its .sha256 "
+                         "beside it (default data/corpus.jsonl; data/corpus_mixed.jsonl "
+                         "adds assets rated for the other casualty types). Recorded in "
+                         "the environment record; --resume refuses a file under another")
     ap.add_argument("--limit", type=int, default=None,
                     help="first N cells, image-major (keeps arms complete)")
     ap.add_argument("--ids-file", default=None,
@@ -505,7 +521,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    cells = corpus(args.limit, arms)
+    corpus_file = pathlib.Path(args.corpus)
+    cells = corpus(args.limit, arms, corpus_file)
     if args.ids_file:
         keep = {ln.strip() for ln in pathlib.Path(args.ids_file).read_text(
             encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
@@ -546,7 +563,8 @@ def main(argv: list[str] | None = None) -> int:
     todo = [(sc, d) for sc in cells for d in range(1, args.draws + 1)]
     if args.resume:
         already = done_keys(out, digest, dtype=args.dtype, dec=dec, seed=args.seed,
-                            photo=args.photo)
+                            photo=args.photo,
+                            ledgers={key(sc): frozen.ledger_hash(sc) for sc in cells})
         todo = [(sc, d) for sc, d in todo if draw_key(key(sc), d) not in already]
         pending = {key(sc) for sc, _ in todo}
         cells = [sc for sc in cells if key(sc) in pending]
@@ -555,6 +573,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  condition    : {args.condition}")
     print(f"  task         : {args.task}")
     print(f"  photo        : {args.photo}")
+    print(f"  corpus       : {corpus_file.name}")
     print(f"  dtype        : {args.dtype}")
     if dec["do_sample"]:
         print("  decoding     : sample, "
@@ -602,7 +621,8 @@ def main(argv: list[str] | None = None) -> int:
                          arms=list(arms), max_tokens=args.max_tokens,
                          dtype=args.dtype, decoding=dec, draws=args.draws,
                          seed=args.seed,
-                         domain_digest=digest, corpus_sha256=frozen.recorded_sha())
+                         domain_digest=digest, corpus=corpus_file.name,
+                         corpus_sha256=frozen.recorded_sha(frozen.sha_file(corpus_file)))
     envinfo.append(out.with_suffix(".env.jsonl"), env)
     print(f"  environment  : {out.with_suffix('.env.jsonl')}  ({env['run_id']})")
 

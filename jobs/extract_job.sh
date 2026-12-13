@@ -33,7 +33,7 @@
 
 set -euo pipefail
 
-INPUT="${1:?Usage: sbatch jobs/extract_job.sh INPUT_JSONL [OUT_DIR] [MODEL_KEY] [EXTRACTOR] [LOOP_CUT]}"
+INPUT="${1:?Usage: sbatch jobs/extract_job.sh INPUT_JSONL [OUT_DIR] [MODEL_KEY] [EXTRACTOR] [LOOP_CUT] [CORPUS]}"
 # Defaults to a sibling of the input, named after it: results/gen_blind.jsonl ->
 # results/ex_gen_blind/. Derived rather than required because the pairing is the
 # thing that matters -- rcp.compare takes two extraction directories, and the one
@@ -44,6 +44,9 @@ MODEL="${3:-glm4_32b}"
 EXTRACTOR="${4:-v010}"
 # first = D9's cut (v0.10); consecutive = plan_v014.md sec. 5.2, Stage B's (sampled plans)
 LOOP_CUT="${5:-first}"
+# The frozen corpus the plans were written against; rcp.extract refuses a plan
+# whose ledger is not that corpus's (data/corpus_mixed.jsonl for the mixed runs).
+CORPUS="${6:-data/corpus.jsonl}"
 
 REPO="${SLURM_SUBMIT_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 # Every user-writable path lives under /data/$USER; /data/shared is read-only.
@@ -87,6 +90,7 @@ echo " Model     : $MODEL"
 echo " Model dir : $MODEL_DIR"
 echo " Extractor : $EXTRACTOR"
 echo " Loop cut  : $LOOP_CUT"
+echo " Corpus    : $CORPUS"
 echo " Input     : $INPUT"
 echo " Output    : $OUT_DIR/extracted.jsonl"
 echo " Container : $SIF ($SIF_SHA)"
@@ -124,7 +128,8 @@ apptainer exec \
         --input     "$INPUT" \
         --out       "$OUT_DIR" \
         --extractor "$EXTRACTOR" \
-        --loop-cut  "$LOOP_CUT"
+        --loop-cut  "$LOOP_CUT" \
+        --corpus    "$CORPUS"
 
 EXIT_CODE=$?
 echo "==========================================="

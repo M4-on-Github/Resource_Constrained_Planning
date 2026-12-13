@@ -445,6 +445,84 @@ def build_corpus(manifest: list[tuple[str, str, str]]) -> list[Scenario]:
             for sc in build_chain(iid, state, size)]
 
 
+# --------------------------------------------------------------------------- #
+# Mixed ledgers: the frozen ledger plus assets rated for the other casualties
+# --------------------------------------------------------------------------- #
+
+#: Salt of the extras' random stream, apart from the chain's and the geography's.
+MIXED_SALT = "mixed|v1"
+
+
+def _extra(quantity: str, rng: random.Random, *, late: bool, deadline_h: float,
+           geo) -> Asset:
+    """One asset rated in `quantity`, on the wanted side of the deadline where
+    some type of that quantity can be placed there, on the other side if not."""
+    for side in (late, not late):
+        placeable = sorted(k for k, v in contributing_types(quantity).items()
+                           if _windows(v, geo, late=side, deadline_h=deadline_h))
+        if placeable:
+            name = rng.choice(placeable)
+            spec = contributing_types(quantity)[name]
+            return _draw(name, spec, rng.uniform(*spec["capability_band"]), rng,
+                         late=side, deadline_h=deadline_h, geo=geo)
+    raise ValueError(f"no {quantity} asset can be placed against {deadline_h} h")
+
+
+def mixed_chain(chain: tuple[Scenario, ...]) -> tuple[Scenario, ...]:
+    """One image's four scenarios, each with extra assets rated for the other
+    casualty types added to its ledger. Nothing else changes.
+
+    Every asset rated in the ledger's own quantity is mirrored by one extra: on
+    the same ledgers of the chain, on the same side of the deadline (`_extra`
+    says when it cannot be), rated in one of the other quantities, dealt
+    round-robin so the three get equal shares. So each ledger gains as many
+    extras as it has rated assets of its own, as many of them late, drawn from
+    the image's own ports against its own deadline. An extra counts toward no
+    requirement, so `ledger_satisfiable` and both ratios are those of `chain`.
+    """
+    nested = sorted(chain, key=lambda sc: len(sc.ledger))
+    full = nested[-1]
+    req = full.requirement
+    rng = _rng(full.id, MIXED_SALT)
+    geo = make_geography(full.id, full.seed)
+
+    def first_on(a: Asset) -> int:
+        return next(i for i, sc in enumerate(nested) if a in sc.ledger)
+    own = sorted((a for a in full.ledger if a.counts_toward(req)),
+                 key=lambda a: (first_on(a), a.id))
+    others = sorted({v["quantity"] for v in assets()["types"].values()}
+                    - {None, req.quantity})
+    rng.shuffle(others)
+    taken = {a.id for a in full.ledger}
+    extras: list[tuple[int, Asset]] = []
+    for n, a in enumerate(own):
+        e = _extra(others[n % len(others)], rng, late=not a.arrives_by(req.deadline_h),
+                   deadline_h=req.deadline_h, geo=geo)
+        prefix = assets()["types"][e.type]["prefix"]
+        free = [k for k in range(1, ID_NUMBER_MAX + 1) if f"{prefix}-{k:03d}" not in taken]
+        e = dataclasses.replace(e, id=f"{prefix}-{rng.choice(free):03d}")
+        taken.add(e.id)
+        extras.append((first_on(a), e))
+
+    out = []
+    for sc in chain:
+        ledger = sc.ledger + tuple(e for i, e in extras if i <= nested.index(sc))
+        assert_ids_distinct([a.id for a in ledger])
+        if (ledger_satisfiable(req, ledger) != sc.ledger_satisfiable
+                or eligible_assets(req, ledger) != eligible_assets(req, sc.ledger)):
+            raise AssertionError(f"{sc.id}/{sc.arm}: an extra asset changed the answer")
+        out.append(dataclasses.replace(sc, ledger=ledger))
+    return tuple(out)
+
+
+def build_mixed(scenarios: list[Scenario]) -> list[Scenario]:
+    """`mixed_chain` over a corpus, image by image, in the corpus's order."""
+    chains: dict[str, list[Scenario]] = {}
+    for sc in scenarios:
+        chains.setdefault(sc.id, []).append(sc)
+    return [sc for chain in chains.values() for sc in mixed_chain(tuple(chain))]
+
+
 MANIFEST = pathlib.Path(__file__).resolve().parent.parent / "data" / "manifest.csv"
 
 

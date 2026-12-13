@@ -104,9 +104,17 @@ def load(path: pathlib.Path = CORPUS_FILE,
     return list(_load(str(path), str(sha_path)))
 
 
+def sha_file(path: pathlib.Path) -> pathlib.Path:
+    """Where a corpus file's recorded sha256 lives: beside it, same stem."""
+    return pathlib.Path(path).with_suffix(".sha256")
+
+
 def by_key(path: pathlib.Path = CORPUS_FILE) -> dict[str, Scenario]:
-    """`{"<id>/<arm>": Scenario}`, the key generation rows use."""
-    return {f"{s.id}/{s.arm}": s for s in load(path)}
+    """`{"<id>/<arm>": Scenario}`, the key generation rows use. `path` is the
+    frozen study corpus or another frozen one (data/corpus_mixed.jsonl), each
+    checked against the sha256 recorded beside it."""
+    path = pathlib.Path(path)
+    return {f"{s.id}/{s.arm}": s for s in load(path, sha_file(path))}
 
 
 def regenerate() -> list[Scenario]:
