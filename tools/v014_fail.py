@@ -34,7 +34,14 @@ right kind and on time is below the requirement.
      against whether it still goes after the goal, and how much it commits;
   8. success: (a) per image and list, in how many of the five draws the plan
      succeeds (satisfiable) or says short (unsatisfiable); (b) what succeeding and
-     failing plans commit on the satisfiable lists.
+     failing plans commit on the satisfiable lists;
+  9. goal words: the share of plans whose text holds a goal word of each casualty
+     type (rcp.extract_det.goal_hit), by the image's own type. Shows whether the
+     goal words can tell which casualty a plan treats;
+ 10. noise floor of "change in PLAN-SUCCEEDS on the satisfiable lists, averaged
+     over images": two draws against two other draws of the same prompt, every
+     split, with the 95% half-width and its projection to other sizes; and, for
+     scale, verdict-first minus baseline on the same measure.
 
 Run from the repository root inside the analysis container:
     python3 tools/v014_fail.py                    # run v014_all, all 110 images
@@ -43,12 +50,15 @@ Run from the repository root inside the analysis container:
 """
 import argparse
 import collections
+import itertools
+import math
 import pathlib
 import statistics
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from rcp import corpus  # noqa: E402
+from rcp.extract_det import goal_hit  # noqa: E402
 from rcp.validator import score  # noqa: E402
 from tools import v014 as V  # noqa: E402
 from tools.d14 import as_plan, key, rows  # noqa: E402
@@ -85,7 +95,7 @@ def facts(g: dict, e: dict, sc) -> dict:
         "pool_share": credited / sum(x.capability for x in pool) if pool else 0.0,
         "all_pool": bool(pool) and all(x.id in committed for x in pool),
         "goal": bool(e["plan"].get("goal_attempted")),
-        "arm": g["arm"], "draw": int(g.get("draw", 1)), "seed": g.get("seed"),
+        "arm": g["arm"], "draw": int(g.get("draw", 1)), "seed": g.get("seed"), "prose": g["prose"],
         "casualty": sc.casualty_state, "v": v, "sc": sc, "committed": set(committed),
         "late": late, "self": e.get("self_verdict"),
         "wrong_kind": any(not a.right_scalar for a in committed.values()),
@@ -280,6 +290,52 @@ def main() -> int:
                       f" share of on-time capability"
                       f" {100.0 * statistics.median(p['pool_share'] for p in group):.0f}%;"
                       f" every on-time asset {frac(p['all_pool'] for p in group)}")
+    states = sorted({p["casualty"] for ps in plans.values() for p in ps})
+    print("\n9. Share of plans whose text holds a goal word of each casualty type; rows are the"
+          " image's own type")
+    for name, ps in plans.items():
+        print(f"  {name:<14}{'':<10}{'plans':>6}  " + "".join(f"{t:>10}" for t in states)
+              + "   two or more types")
+        both = []
+        for own in states:
+            cell = [p for p in ps if p["casualty"] == own]
+            hits = [[t for t in states if goal_hit(p["prose"], t)[0]] for p in cell]
+            both += [len(h) >= 2 for h in hits]
+            print(f"  {'':<14}{own:<10}{len(cell):>6}  "
+                  + "".join(f"{100.0 * sum(t in h for h in hits) / len(cell):>9.1f}%" for t in states)
+                  + f"   {frac(len(h) >= 2 for h in hits)}")
+        print(f"  {'':<14}{'all':<10}{len(ps):>6}  {'':<{10 * len(states)}}   {frac(both)}")
+
+    def per_image(ps, keep):
+        got = collections.defaultdict(list)
+        for p in ps:
+            if p["arm"] in SAT and p["draw"] in keep:
+                got[p["sc"].id].append(p["v"].plan_succeeds)
+        return {i: statistics.mean(v) for i, v in got.items()}
+
+    def interval(ds):
+        return statistics.mean(ds), 1.96 * statistics.stdev(ds) / math.sqrt(len(ds))
+
+    print("\n10. Noise floor, change in PLAN-SUCCEEDS on the satisfiable lists averaged over"
+          f" {n_img} images, in points")
+    for name, ps in plans.items():
+        halves, means = [], []
+        for a in itertools.combinations(draws, 2):
+            for b in itertools.combinations([d for d in draws if d not in a], 2):
+                if a < b:
+                    x, y = per_image(ps, a), per_image(ps, b)
+                    m, h = interval([x[i] - y[i] for i in sorted(x)])
+                    means.append(100.0 * m)
+                    halves.append(100.0 * h)
+        h2 = statistics.median(halves)
+        print(f"  {name:<14}two draws against two others, {len(halves)} splits: mean difference"
+              f" {min(means):+.1f} to {max(means):+.1f}; 95% half-width, median {h2:.1f}."
+              f" Projected: {len(draws)} draws {h2 * math.sqrt(2 / len(draws)):.1f},"
+              f" one draw {h2 * math.sqrt(2):.1f}")
+    x, y = per_image(plans["verdict-first"], draws), per_image(plans["baseline"], draws)
+    m, h = interval([x[i] - y[i] for i in sorted(x)])
+    print(f"  verdict-first minus baseline, all {len(draws)} draws: {100 * m:+.1f},"
+          f" 95% interval {100 * (m - h):+.1f} to {100 * (m + h):+.1f}")
     return 0
 
 
