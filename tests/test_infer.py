@@ -301,7 +301,7 @@ def test_the_dry_run_prompts_do_not_depend_on_decoding(tmp_path):
 
 
 def _fake_run(todo, root, model_dir, max_tokens, condition, task, *, dtype, dec, seed,
-              draws):
+              draws, photos=None):
     """`run` without the model: same signature, same yield, seeds as `run` sets them."""
     for sc, d in todo:
         yield sc, d, draw_seed(seed, d) if dec["do_sample"] else None, "1. Tow.", 7

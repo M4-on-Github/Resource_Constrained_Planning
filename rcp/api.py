@@ -150,6 +150,9 @@ class PlanRecord:
     task: str | None = None
     draw: int = 1
     seed: int | None = None
+    #: what was attached (rcp.infer.PHOTOS) and the id of the image shown
+    photo: str = "real"
+    photo_id: str | None = None
     decoding: dict | None = None
     dtype: str | None = None
     max_tokens: int | None = None
@@ -424,8 +427,8 @@ def validate(folder: str | pathlib.Path) -> list[Result]:
 #: What a result can be told apart by: which scenario, which prompt, which
 #: decoding, which draw and seed, which reading, which job. Every line of
 #: results.jsonl carries all of them, so the file separates on its own.
-KEYS = ("scenario_id", "arm", "task", "condition", "dtype", "decoding", "max_tokens",
-        "draw", "seed", "loop_cut", "run_id")
+KEYS = ("scenario_id", "arm", "task", "condition", "photo", "dtype", "decoding",
+        "max_tokens", "draw", "seed", "loop_cut", "run_id")
 
 
 def _key(r: Result, name: str):

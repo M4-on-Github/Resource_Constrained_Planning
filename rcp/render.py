@@ -67,7 +67,11 @@ TASK_FILE = PROMPTS / "planner_task.txt"
 #: `told` adds one computed line giving the verdict (`told_line`); it breaks the
 #: §7.2 trap on purpose, to measure acting when knowing is supplied. `no_totals`
 #: drops the totals line, so a probe must add up the ledger itself.
-CONDITIONS = ("blind", "stated", "told", "no_totals")
+#:
+#: `image_only` has no scenario block at all: no requirement line, no ledger.
+#: The requirement's unit and deadline reason differ by casualty state, so this
+#: is the condition under which only the image can say which state it is.
+CONDITIONS = ("blind", "stated", "told", "no_totals", "image_only")
 
 #: The task block. `plan` is the study's (v0.10). `probe_can` and `probe_short`
 #: are plan_v013.md's knowing probe: the same domain and scenario blocks, with the
@@ -78,6 +82,10 @@ CONDITIONS = ("blind", "stated", "told", "no_totals")
 #: nearly every cell when asked on its own, so the plan task asks for that verdict
 #: first, in the same generation, then the v0.10 plan request unchanged. It runs
 #: under `blind`; `rcp.extract_det.split_verdict` reads the verdict back off.
+#:
+#: `probe_casualty` asks which of the four casualty states the vessel is in and
+#: nothing about the ledger, so it also reads under `image_only`.
+#: `rcp.probe.casualty` reads the answer.
 TASKS = {
     "plan": TASK_FILE,
     "probe_can": PROMPTS / "probe_task_can.txt",
@@ -85,6 +93,7 @@ TASKS = {
     "probe_enough": PROMPTS / "probe_task_enough.txt",
     "probe_request": PROMPTS / "probe_task_request.txt",
     "probe_feasible": PROMPTS / "probe_task_feasible.txt",
+    "probe_casualty": PROMPTS / "probe_task_casualty.txt",
     "verdict_plan": PROMPTS / "planner_task_verdict.txt",
 }
 
@@ -235,6 +244,8 @@ def scenario_block(sc: Scenario, condition: str = "blind") -> str:
     req = sc.requirement
     if condition not in CONDITIONS:
         raise ValueError(f"unknown condition {condition!r}; expected one of {CONDITIONS}")
+    if condition == "image_only":
+        return ""
     disclosure = []
     if condition == "stated":
         state = _STATE_PROSE.get(sc.casualty_state, sc.casualty_state)

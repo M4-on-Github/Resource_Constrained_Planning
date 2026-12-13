@@ -42,6 +42,7 @@ the extractor's prompt building lives in a pure function.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import pathlib
@@ -49,7 +50,7 @@ import sys
 
 from . import corpus as frozen
 from . import envinfo
-from .generator import manifest, manifest_images
+from .generator import MANIFEST, manifest, manifest_images
 from .render import CONDITIONS, TASKS, domain_digest, planner_prompt
 from .schema import Scenario
 
@@ -76,6 +77,17 @@ DTYPES = ("float16", "bfloat16")
 #: The settings `--sample` takes from the checkpoint's generation_config.json, and
 #: the keys a row's `decoding` carries beside `do_sample`.
 SAMPLING_KEYS = ("temperature", "top_p", "top_k", "repetition_penalty")
+
+#: What `--photo` attaches to the prompt. `real` is the study's: every scenario
+#: with its own image. `none` attaches nothing, and `swap` attaches the image of
+#: another scenario, of a different casualty state (`SWAP_FILE`). The text is the
+#: same under all three, so the prompt digest is too; the row's `photo` is what
+#: tells them apart, and `--resume` refuses a file written under another.
+PHOTOS = ("real", "none", "swap")
+
+#: `--photo swap`'s pairing, `id,state,shown_id,shown_state` per image. Written
+#: once by tools/photo.py and committed before any swapped run.
+SWAP_FILE = MANIFEST.parent / "photo_swap.csv"
 
 
 def key(sc: Scenario) -> str:
@@ -164,6 +176,28 @@ def image_path(sc: Scenario, root: pathlib.Path, images: dict[str, str]) -> path
     return root / rel
 
 
+def swap_pairs(path: pathlib.Path = SWAP_FILE) -> dict[str, str]:
+    """`{scenario id: id of the image shown in its place}`, for `--photo swap`."""
+    with path.open(encoding="utf-8", newline="") as fh:
+        return {r["id"]: r["shown_id"] for r in csv.DictReader(fh)}
+
+
+def shown(ids: set[str], photo: str) -> dict[str, str | None]:
+    """The id of the image each scenario is shown under `photo`; None is no image."""
+    if photo == "real":
+        return {i: i for i in ids}
+    if photo == "none":
+        return dict.fromkeys(ids)
+    if photo == "swap":
+        pairs = swap_pairs()
+        unpaired = sorted(ids - set(pairs))
+        if unpaired:
+            raise ValueError(f"{len(unpaired)} images have no partner in {SWAP_FILE}, "
+                             f"first: {unpaired[:3]}")
+        return {i: pairs[i] for i in ids}
+    raise ValueError(f"unknown photo {photo!r}; expected one of {PHOTOS}")
+
+
 def corpus(limit: int | None = None,
            arms: tuple[str, ...] = ARMS) -> list[Scenario]:
     """The corpus, ordered image-major then by §7.2's arm order.
@@ -196,7 +230,7 @@ def corpus(limit: int | None = None,
 
 def done_keys(path: pathlib.Path, digest: str | None = None, *,
               dtype: str | None = None, dec: dict | None = None,
-              seed: int | None = None) -> set[str]:
+              seed: int | None = None, photo: str | None = None) -> set[str]:
     """Draw keys already present in an output file, for `--resume`.
 
     A key is `scenario_id/arm#draw` (`draw_key`). A row with no `draw` field is
@@ -212,7 +246,10 @@ def done_keys(path: pathlib.Path, digest: str | None = None, *,
     and every such row was float16 greedy, so it is read as that rather than
     waved through. Given `seed`, so is a row whose seed is not `draw_seed(seed,
     draw)`: a resumed sampled run under another `--seed` could reuse a seed the
-    file already holds and pool one sample as two draws.
+    file already holds and pool one sample as two draws. Given `photo`, so is a
+    row written under another `--photo`: the digest cannot tell those apart,
+    because the text is the same. A row without the field predates it and was
+    shown its own image.
     """
     if not path.exists():
         return set()
@@ -237,6 +274,10 @@ def done_keys(path: pathlib.Path, digest: str | None = None, *,
             raise ValueError(
                 f"{path} holds rows from another decoding ({r.get('decoding', legacy)}, "
                 f"not {dec}); write this run to its own file")
+        if photo is not None and r.get("photo", "real") != photo:
+            raise ValueError(
+                f"{path} holds rows written under --photo {r.get('photo', 'real')}, "
+                f"not {photo}; write this run to its own file")
         draw = int(r.get("draw", 1))
         if seed is not None and r.get("seed") != draw_seed(seed, draw):
             raise ValueError(
@@ -251,13 +292,16 @@ def done_keys(path: pathlib.Path, digest: str | None = None, *,
 def run(todo: list[tuple[Scenario, int]], root: pathlib.Path, model_dir: str,
         max_tokens: int = DEFAULT_MAX_TOKENS, condition: str = "blind",
         task: str = "plan", *, dtype: str = "float16", dec: dict | None = None,
-        seed: int | None = None, draws: int = 1):
+        seed: int | None = None, draws: int = 1,
+        photos: dict[str, str | None] | None = None):
     """Yield `(scenario, draw, seed, prose, n_tokens)` per generation. Cluster-only.
 
     `todo` is `(scenario, draw)` pairs; `dec` is a `decoding` dict, greedy if
     omitted; `seed` is `--seed`, and each sampled draw runs under
     `draw_seed(seed, draw)`, set immediately before its `generate` so nothing
     between draws can consume the stream. `draws` only labels the progress line.
+    `photos` is `shown`'s map, the image each scenario is shown; omitted, every
+    scenario is shown its own.
 
     **Transformers, not vLLM.** The planner runs in `castor_qwen.sif`, which is the
     container QWEN-Maritime already validated against these exact weights on this
@@ -297,20 +341,20 @@ def run(todo: list[tuple[Scenario, int]], root: pathlib.Path, model_dir: str,
 
     images = manifest_images()
     for i, (sc, draw) in enumerate(todo, 1):
-        path = image_path(sc, root, images)
-        messages = [{"role": "user", "content": [
-            {"type": "image", "image": str(path)},
-            {"type": "text", "text": planner_prompt(sc, condition, task)},
-        ]}]
+        messages = chat(planner_prompt(sc, condition, task),
+                        photo_path(sc.id if photos is None else photos[sc.id], root, images))
         # apply_chat_template inserts the model's own image placeholder tokens;
         # hand-writing them is the thing that silently breaks across versions.
         text = processor.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True)
-        if process_vision_info is not None:
+        paths = [c["image"] for c in messages[0]["content"] if c["type"] == "image"]
+        if not paths:
+            img_in = None       # no image: the processor tokenizes the text alone
+        elif process_vision_info is not None:
             img_in, _ = process_vision_info(messages)
         else:
             from PIL import Image
-            img_in = [Image.open(path).convert("RGB")]
+            img_in = [Image.open(p).convert("RGB") for p in paths]
         inputs = processor(text=[text], images=img_in,
                            return_tensors="pt", padding=True).to(model.device)
 
@@ -330,11 +374,25 @@ def run(todo: list[tuple[Scenario, int]], root: pathlib.Path, model_dir: str,
         yield sc, draw, s, prose, int(len(trimmed))
 
 
+def photo_path(image_id: str | None, root: pathlib.Path,
+               images: dict[str, str]) -> pathlib.Path | None:
+    """Where the image `image_id` is, by data/manifest.csv; None for no image."""
+    return None if image_id is None else root / images[image_id]
+
+
+def chat(prompt: str, photo: pathlib.Path | None) -> list[dict]:
+    """The one user message the planner reads: the image, if any, then the text."""
+    image = [] if photo is None else [{"type": "image", "image": str(photo)}]
+    return [{"role": "user", "content": [*image, {"type": "text", "text": prompt}]}]
+
+
 def row(sc: Scenario, draw: int, seed: int | None, prose: str, n_tokens: int, *,
         condition: str, task: str, digest: str, model_dir: str, max_tokens: int,
-        dtype: str, dec: dict, run_id: str) -> dict:
+        dtype: str, dec: dict, run_id: str, photo: str = "real",
+        photo_id: str | None = None) -> dict:
     """One generation as the output file records it. `main` writes this and
-    `rcp.api.plan` returns it, so the job and the interface cannot differ."""
+    `rcp.api.plan` returns it, so the job and the interface cannot differ.
+    `photo_id` is the image shown; under `real` it is the scenario's own."""
     return {
         "scenario_id": sc.id,
         "arm": sc.arm,
@@ -352,6 +410,8 @@ def row(sc: Scenario, draw: int, seed: int | None, prose: str, n_tokens: int, *,
         "decoding": dec,
         "draw": draw,
         "seed": seed,
+        "photo": photo,
+        "photo_id": sc.id if photo == "real" else photo_id,
         "run_id": run_id,
     }
 
@@ -378,8 +438,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "state. Recorded in domain_digest so the two cannot pool")
     ap.add_argument("--task", choices=list(TASKS), default="plan",
                     help="'plan' (default) is the study's task block; 'probe_can' and "
-                         "'probe_short' are plan_v013.md's YES/NO probe; 'verdict_plan' is plan_v014.md's verdict-first task. Recorded in "
+                         "'probe_short' are plan_v013.md's YES/NO probe; 'verdict_plan' is "
+                         "plan_v014.md's verdict-first task; 'probe_casualty' asks which "
+                         "casualty state the vessel is in. Recorded in "
                          "domain_digest so plans and probes cannot pool")
+    ap.add_argument("--photo", choices=list(PHOTOS), default="real",
+                    help="what is attached: 'real' (default) is each scenario's own "
+                         "image; 'none' attaches nothing; 'swap' attaches another "
+                         "scenario's image, by data/photo_swap.csv. The text does not "
+                         "change. Recorded per row; --resume refuses a file under another")
     ap.add_argument("--limit", type=int, default=None,
                     help="first N cells, image-major (keeps arms complete)")
     ap.add_argument("--ids-file", default=None,
@@ -449,7 +516,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         cells = [sc for sc in cells if sc.id in keep]
     images = manifest_images()
-    missing = [sc.id for sc in cells if not image_path(sc, root, images).exists()]
+    try:
+        photos = shown({sc.id for sc in cells}, args.photo)
+    except (OSError, ValueError) as e:
+        print(f"ERROR: --photo {args.photo}: {e}", file=sys.stderr)
+        return 1
+    missing = [sc.id for sc in cells if photos[sc.id] is not None
+               and not photo_path(photos[sc.id], root, images).exists()]
     if missing:
         print(f"ERROR: {len(set(missing))} images not found under {root}, "
               f"first: {sorted(set(missing))[:3]}", file=sys.stderr)
@@ -472,7 +545,8 @@ def main(argv: list[str] | None = None) -> int:
     # complete cells, as `corpus` leaves complete images.
     todo = [(sc, d) for sc in cells for d in range(1, args.draws + 1)]
     if args.resume:
-        already = done_keys(out, digest, dtype=args.dtype, dec=dec, seed=args.seed)
+        already = done_keys(out, digest, dtype=args.dtype, dec=dec, seed=args.seed,
+                            photo=args.photo)
         todo = [(sc, d) for sc, d in todo if draw_key(key(sc), d) not in already]
         pending = {key(sc) for sc, _ in todo}
         cells = [sc for sc in cells if key(sc) in pending]
@@ -480,6 +554,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  arms         : {', '.join(arms)}")
     print(f"  condition    : {args.condition}")
     print(f"  task         : {args.task}")
+    print(f"  photo        : {args.photo}")
     print(f"  dtype        : {args.dtype}")
     if dec["do_sample"]:
         print("  decoding     : sample, "
@@ -505,7 +580,9 @@ def main(argv: list[str] | None = None) -> int:
                     "scenario_id": sc.id, "arm": sc.arm,
                     "condition": args.condition,
                     "task": args.task,
-                    "image": str(image_path(sc, root, images)),
+                    "photo": args.photo,
+                    "image": (None if photos[sc.id] is None
+                              else str(photo_path(photos[sc.id], root, images))),
                     "prompt": planner_prompt(sc, args.condition, args.task),
                 }, sort_keys=True) + "\n")
         print(f"  dry run -> {dest}")
@@ -521,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
     # One environment record per job, appended so a resumed file keeps every
     # job's record; each row names the job that wrote it.
     env = envinfo.record(args.model_dir, stage="plan", condition=args.condition,
-                         task=args.task,
+                         task=args.task, photo=args.photo,
                          arms=list(arms), max_tokens=args.max_tokens,
                          dtype=args.dtype, decoding=dec, draws=args.draws,
                          seed=args.seed,
@@ -534,13 +611,15 @@ def main(argv: list[str] | None = None) -> int:
     with out.open(mode, encoding="utf-8", newline="\n") as fh:
         for sc, draw, s, prose, n_tokens in run(
                 todo, root, args.model_dir, args.max_tokens, args.condition, args.task,
-                dtype=args.dtype, dec=dec, seed=args.seed, draws=args.draws):
+                dtype=args.dtype, dec=dec, seed=args.seed, draws=args.draws,
+                photos=photos):
             hit_cap = n_tokens >= args.max_tokens
             fh.write(json.dumps(row(
                 sc, draw, s, prose, n_tokens, condition=args.condition,
                 task=args.task, digest=digest, model_dir=args.model_dir,
                 max_tokens=args.max_tokens, dtype=args.dtype, dec=dec,
-                run_id=env["run_id"]), sort_keys=True) + "\n")
+                run_id=env["run_id"], photo=args.photo,
+                photo_id=photos[sc.id]), sort_keys=True) + "\n")
             fh.flush()
             n += 1
             empty += 0 if prose.strip() else 1

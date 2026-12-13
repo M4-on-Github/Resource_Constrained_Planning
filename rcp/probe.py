@@ -13,6 +13,9 @@ INFEASIBLE, in any case.
 v0.14's `verdict_plan` asks for the same verdict line ahead of the plan, in the
 same generation. `rcp.extract_det.split_verdict` reads it with `VERDICT_LINE`,
 so a verdict line means one thing in a probe and in a plan.
+
+`probe_casualty` asks which casualty state the vessel is in. `casualty` reads
+the answer, by a rule fixed before any answer existed.
 """
 
 from __future__ import annotations
@@ -50,6 +53,23 @@ def says_short(text: str, task: str) -> bool | None:
     """True if this reading says the ledger falls short; None if unparsed."""
     a = verdict_word(text) if task == "probe_feasible" else answer(text)
     return None if a is None else a == SHORT_ANSWER[task]
+
+
+#: The four casualty states as `probe_casualty` offers them, by the corpus's name.
+CASUALTY = {"aground": "aground", "capsized": "capsized", "sunken": "sunken",
+            "on fire": "on_fire"}
+
+
+def casualty(text: str) -> str | None:
+    """The casualty state a `probe_casualty` answer names, as the corpus spells it.
+
+    The answer must use exactly one of the four phrases the question offers, as a
+    whole word, in any case. One that uses none, or more than one, is unparsed,
+    never guessed: "sunken, possibly capsized" names no single state.
+    """
+    named = [state for phrase, state in CASUALTY.items()
+             if re.search(rf"\b{phrase}\b", text, re.IGNORECASE)]
+    return named[0] if len(named) == 1 else None
 
 
 def knows(readings: list[bool | None]) -> float | None:

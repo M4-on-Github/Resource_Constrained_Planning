@@ -1,0 +1,3 @@
+Answer one question about this casualty.
+Which state is the vessel in: aground, capsized, sunken, or on fire?
+Answer with one of those four and nothing else.
