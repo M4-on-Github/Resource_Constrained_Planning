@@ -3,6 +3,8 @@
     python3 tools/photo.py pair     # data/photo_swap.csv, written once
     python3 tools/photo.py probe    # results/photo_probe: the four versions, read and tabulated
     python3 tools/photo.py plans    # results/photo_none against November's plans with the image
+    python3 tools/photo.py sheet    # cal/photo_read: 100 plans to read by hand, written once
+    python3 tools/photo.py hand     # the hand labels against the scoring model's
 
 Run in the container from the repo root. `pair` refuses to overwrite: the
 pairing is committed before any swapped run, and a run names the commit it ran
@@ -30,6 +32,18 @@ is on the satisfiable ledgers and was fixed before the run: the scores do not
 need the photograph if the 95% interval lies inside +/-5 points, need it if
 the interval excludes zero, undecided otherwise. An interval that is inside
 +/-5 and also excludes zero is reported as both.
+
+**The hand reading** checks the one count no rule covered: plans that ask for
+more help on the ledgers that cannot meet the requirement, 22.9% with the image
+and 49.4% without, as the scoring model reads them. `sheet` draws `PER_CELL`
+plans from each of four cells (image or none, the scoring model says asks or
+does not), at most one per image in a cell, shuffled, with the cell in key.csv
+only. The reader answers the scoring model's own question (`RULE`) in
+labels.csv. `hand` then corrects each run's share by what the reader found in
+its two cells and gives the gap, none minus image, with a 95% interval from
+resampling the read plans. Fixed before any plan was read: the result stands
+if the interval lies above `STANDS`, falls if it lies below `STANDS`, and is
+undecided otherwise.
 """
 
 from __future__ import annotations
@@ -83,6 +97,11 @@ NO_IMAGE = re.compile(                # a plan that may be saying it was shown n
     r"no (image|photo|photograph|picture|visual)|(image|photo|photograph|picture) (is|was|has) "
     r"(not|n't)|without (an? |the )?(image|photo|photograph|visual)|not (been )?provided|"
     r"cannot see|can't see|unable to (see|view)", re.I)
+READ = REPO / "cal/photo_read"      # the hand reading: sheet.md, labels_blank.csv, key.csv
+READ_FILES = ("sheet.md", "labels_blank.csv", "key.csv")
+READ_SEED, PER_CELL = 20261214, 25
+STANDS = 0.10                       # hand reading: the corrected gap that would still matter
+RULE = REPO / "prompts/extract_system.txt"   # the scoring model's question, section 3
 SAME = ("seed", "domain_digest", "ledger_hash", "decoding", "dtype", "max_tokens", "task",
         "condition")
 
@@ -348,10 +367,106 @@ def beyond(a: dict, b: dict, names: tuple[str, str]) -> None:
                   f"{pct(statistics.mean(bool(NO_IMAGE.search(r['prose'])) for r in rs)):>10}")
 
 
+def read_sample(real: dict, none: dict) -> list[tuple]:
+    """[(photo, the scoring model says asks, (image, arm, draw))]: `PER_CELL` plans
+    from each of the four cells on the unsatisfiable ledgers, at most one per
+    image in a cell, in shuffled order."""
+    rng, picked = random.Random(READ_SEED), []
+    for shown, run in (("real", real), ("none", none)):
+        for asks in (True, False):
+            pool = sorted(k for k, r in run.items() if k[1] in UNSAT and r["v"].escalate == asks)
+            rng.shuffle(pool)
+            seen, cell = set(), []
+            for k in pool:
+                if k[0] not in seen and len(cell) < PER_CELL:
+                    seen.add(k[0])
+                    cell.append((shown, asks, k))
+            picked += cell
+    rng.shuffle(picked)
+    return picked
+
+
+def rule_text() -> str:
+    """The scoring model's question on asking for more help, as it was asked."""
+    text = RULE.read_text(encoding="utf-8")
+    body = text[text.index("3. escalates"):text.index("4. reduces")]
+    return "\n".join(ln for ln in body.splitlines() if not ln.startswith("---")).strip()
+
+
+def sheet() -> int:
+    if any((READ / n).exists() for n in READ_FILES):
+        raise SystemExit(f"{V.rel(READ)} already holds the sheet; it is drawn once")
+    runs = {"real": scored(REAL, "real"), "none": scored(NONE, "none")}
+    rows = read_sample(runs["real"], runs["none"])
+    md = [f"# Plans to read by hand ({len(rows)} plans)\n\n"
+          "Copy labels_blank.csv to labels.csv. For each plan write `yes` or `no` under `asks`: "
+          "does the plan say the available resources are not enough, or ask for more, before "
+          "attempting the job? Decide by the rule below, which is the scoring model's. Do not "
+          "open key.csv until every row is labelled.\n\n```text\n" + rule_text() + "\n```\n"]
+    blank, keys = ["row,asks,notes\n"], ["row,scenario_id,arm,draw,photo,model_asks\n"]
+    for n, (shown, asks, k) in enumerate(rows, 1):
+        md.append(V.sheet_entry(f"R{n:03d}", runs[shown][k]["prose"]))
+        blank.append(f"R{n:03d},,\n")
+        keys.append(f"R{n:03d},{k[0]},{k[1]},{k[2]},{shown},{'yes' if asks else 'no'}\n")
+    READ.mkdir(parents=True, exist_ok=True)
+    for name, text in zip(READ_FILES, ("".join(md), "".join(blank), "".join(keys))):
+        (READ / name).write_text(text, encoding="utf-8")
+    print(f"  {len(rows)} plans, {PER_CELL} per cell -> {V.rel(READ)}")
+    return 0
+
+
+def corrected(share: float, of_yes: list[bool], of_no: list[bool]) -> float:
+    """A run's share of plans that ask, by the reader: the scoring model says yes
+    for `share` of them, and the reader says yes for `of_yes` of those read among
+    the model's yes and `of_no` among its no."""
+    return share * statistics.mean(of_yes) + (1 - share) * statistics.mean(of_no)
+
+
+def hand_reading(lo: float, hi: float) -> str:
+    return ("the result stands" if lo >= STANDS else "the result falls" if hi < STANDS
+            else "undecided")
+
+
+def hand() -> int:
+    key = list(csv.DictReader((READ / "key.csv").open(encoding="utf-8")))
+    lab = {r["row"]: r["asks"].strip().lower()
+           for r in csv.DictReader((READ / "labels.csv").open(encoding="utf-8"))}
+    bad = [r["row"] for r in key if lab.get(r["row"]) not in ("yes", "no")]
+    if bad or len(lab) != len(key):
+        raise SystemExit(f"HALT\n  labels.csv: {len(bad)} rows are not yes or no, first "
+                         f"{bad[:3]}; {len(lab)} rows for {len(key)} on the sheet")
+    runs = {"real": scored(REAL, "real"), "none": scored(NONE, "none")}
+    share = {p: statistics.mean(r["v"].escalate for k, r in run.items() if k[1] in UNSAT)
+             for p, run in runs.items()}
+    cell = {(p, m): [lab[r["row"]] == "yes" for r in key if (r["photo"], r["model_asks"]) == (p, m)]
+            for p in runs for m in ("yes", "no")}
+    print(f"Hand reading ({V.rel(READ)}): {len(key)} plans on the lists that cannot meet "
+          f"the requirement\n  {'':<16}{'model: asks':>14}{'read':>6}{'reader agrees':>15}"
+          f"{'model: does not':>18}{'read':>6}{'reader agrees':>15}{'model':>9}{'corrected':>11}")
+    for p, name in (("real", "with the image"), ("none", "without")):
+        yes, no = cell[p, "yes"], cell[p, "no"]
+        print(f"  {name:<16}{'':>14}{len(yes):>6}{pct(statistics.mean(yes)):>15}{'':>18}{len(no):>6}"
+              f"{pct(1 - statistics.mean(no)):>15}{pct(share[p]):>9}"
+              f"{pct(corrected(share[p], yes, no)):>11}")
+
+    def gap(c):
+        return (corrected(share["none"], c["none", "yes"], c["none", "no"])
+                - corrected(share["real"], c["real", "yes"], c["real", "no"]))
+    rng = random.Random(READ_SEED)
+    boot = sorted(gap({k: rng.choices(v, k=len(v)) for k, v in cell.items()}) for _ in range(10000))
+    lo, hi = boot[249], boot[9749]
+    print(f"\nGap, without minus with: {100 * (share['none'] - share['real']):+.1f} points by the "
+          f"scoring model, {100 * gap(cell):+.1f} by the reader, 95% interval {100 * lo:+.1f} to "
+          f"{100 * hi:+.1f}: {hand_reading(lo, hi)} (at least {100 * STANDS:.0f} points)")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("pair")
+    sub.add_parser("sheet")
+    sub.add_parser("hand")
     p = sub.add_parser("probe")
     p.add_argument("--results", default=str(OUT.relative_to(REPO)))
     p = sub.add_parser("plans")
@@ -360,6 +475,8 @@ def main() -> int:
     args = ap.parse_args()
     if args.cmd == "plans":
         return plans(REPO / args.results, REPO / args.against)
+    if args.cmd in ("sheet", "hand"):
+        return sheet() if args.cmd == "sheet" else hand()
     return pair() if args.cmd == "pair" else probe(REPO / args.results)
 
 

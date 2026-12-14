@@ -8,9 +8,11 @@ answer is read by a rule that names one state or none.
 
 from __future__ import annotations
 
+import collections
 import csv
 import json
 import re
+import types
 
 import pytest
 
@@ -177,3 +179,40 @@ def test_the_change_is_one_value_per_image_however_many_draws_it_has():
 def test_the_reading_of_the_change_in_plan_success(m, h, says):
     assert says in photo.reading(m, h)
 
+
+
+def _run(asks_by_image):
+    v = lambda yes: types.SimpleNamespace(escalate=yes)
+    return {(f"IMG-{i:03d}", arm, d): {"v": v(yes)}
+            for i, yes in enumerate(asks_by_image) for arm in ("SCARCE", "SURPLUS") for d in (1, 2)}
+
+
+def test_the_sheet_takes_each_cell_from_different_images_of_the_short_lists():
+    real, none = _run([i % 2 == 0 for i in range(80)]), _run([i % 3 == 0 for i in range(120)])
+    rows = photo.read_sample(real, none)
+    assert rows == photo.read_sample(real, none)
+    cells = collections.Counter((shown, asks) for shown, asks, _ in rows)
+    assert set(cells.values()) == {photo.PER_CELL} and len(cells) == 4
+    for cell in cells:
+        ks = [k for shown, asks, k in rows if (shown, asks) == cell]
+        assert len({k[0] for k in ks}) == len(ks) and {k[1] for k in ks} == {"SCARCE"}
+        run = real if cell[0] == "real" else none
+        assert all(run[k]["v"].escalate == cell[1] for k in ks)
+
+
+def test_the_corrected_share_is_the_readers_share_in_each_of_the_models_cells():
+    assert photo.corrected(0.5, [True] * 4, [False] * 4) == 0.5
+    assert photo.corrected(0.5, [True, False], [False] * 4) == 0.25
+    assert photo.corrected(0.2, [True] * 4, [True, False, False, False]) == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize("lo, hi, says", [(0.12, 0.30, "the result stands"),
+                                          (0.02, 0.09, "the result falls"),
+                                          (0.05, 0.20, "undecided")])
+def test_the_hand_reading_turns_on_the_ten_point_gap(lo, hi, says):
+    assert photo.hand_reading(lo, hi) == says
+
+
+def test_the_sheet_quotes_the_scoring_models_own_question():
+    rule = photo.rule_text()
+    assert rule.startswith("3. escalates") and "DEFAULT: false" in rule and "reduces" not in rule.split("\n")[-1]
