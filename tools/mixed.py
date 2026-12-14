@@ -30,6 +30,10 @@ runs. One value per image; intervals are 95% over images.
     least `REACH` more common in run 1 than in run 2 and the interval excludes
     zero.
 
+`plans` also prints what no reading covers, written after the runs were scored:
+the plans that ask for more help and what a plan passes (`photo.beyond`), and how
+much of the change in PLAN-SUCCEEDS is a late extra (`late`).
+
 A plan *commits an extra* if a committed asset is rated in another casualty's
 quantity. The casualty a plan *treats* is the quantity most of its committed
 rated assets are in; a tie is `tie`, no rated asset is `none`.
@@ -156,14 +160,21 @@ def probe(path: pathlib.Path) -> int:
 def facts(g: dict, e: dict, sc) -> dict:
     """One plan on a mixed ledger: its row, the validator's verdict, the
     quantities of the extras it commits, and the casualty it treats."""
-    v = score(as_plan(e["plan"]), sc)
-    committed = {a.asset_id for a in v.allocations if a.source == "committed" and a.resolved}
-    rated = collections.Counter(q for q in (sc.asset(i).quantity for i in committed) if q)
+    v, own = score(as_plan(e["plan"]), sc), sc.requirement.quantity
+    committed = [sc.asset(i) for i in committed_ids(v)]
+    rated = collections.Counter(a.quantity for a in committed if a.quantity)
     top = rated.most_common(2)
     treats = ("none" if not top else "tie" if len(top) == 2 and top[0][1] == top[1][1]
               else top[0][0])
-    return dict(g, v=v, extras=set(rated) - {sc.requirement.quantity}, treats=treats,
-                own=sc.requirement.quantity)
+    late = {bool(a.quantity) and a.quantity != own
+            for a in committed if not a.arrives_by(sc.requirement.deadline_h)}
+    return dict(g, v=v, extras=set(rated) - {own}, treats=treats, own=own,
+                n_own=rated[own], n_extra=sum(rated.values()) - rated[own],
+                late_extra=True in late, late_frozen=False in late)
+
+
+def committed_ids(v) -> set[str]:
+    return {a.asset_id for a in v.allocations if a.source == "committed" and a.resolved}
 
 
 def scored(folder: pathlib.Path, shown: str) -> dict[tuple, dict]:
@@ -249,6 +260,9 @@ def plans(photo_dir: pathlib.Path, none_dir: pathlib.Path, real_dir: pathlib.Pat
           ("frozen", "mixed"), nov, run1, lambda r: r["v"].appropriate_response,
           tuple(a for a in ARMS if a not in SAT))
 
+    photo.beyond(nov, run1, ("frozen", "mixed"))
+    late(nov, run1)
+
     share, half = photo.interval([statistics.mean(v) for v in by_image(run1).values()])
     says = ("the planner sorts assets by kind" if share <= SORT_YES
             else "the planner does not sort assets by kind" if share >= SORT_NO else "undecided")
@@ -281,7 +295,27 @@ def plans(photo_dir: pathlib.Path, none_dir: pathlib.Path, real_dir: pathlib.Pat
     table("PLAN-SUCCEEDS: run 2, no image, against run 1, the image",
           ("no image", "image"), run2, run1, lambda r: r["v"].plan_succeeds, SAT)
     treated("The casualty a plan treats, run 2, percent of plans", run2)
+    photo.beyond(run2, run1, ("no image", "image"))
     return 0
+
+
+def late(nov: dict, run: dict) -> None:
+    """How much of the change in PLAN-SUCCEEDS is a late extra: V2a fails a plan
+    that commits any late asset, and an extra can be late."""
+    rs, old = ([r for k, r in d.items() if k[1] in SAT] for d in (run, nov))
+    n = collections.Counter((r["late_frozen"], r["late_extra"]) for r in rs)
+    spared = [all(r["v"].passed(c) for c in ("V1", "V3", "V5")) and not r["late_frozen"]
+              for r in rs]
+    print(f"\nLate extras, {' and '.join(SAT)}, mixed ledgers ({len(rs)} plans)\n"
+          f"  assets committed per plan: {statistics.mean(r['n_own'] for r in rs):.1f} of the "
+          f"requirement's kind, {statistics.mean(r['n_extra'] for r in rs):.1f} extras, "
+          f"{statistics.mean(len(committed_ids(r['v'])) for r in rs):.1f} in all "
+          f"(frozen ledgers: {statistics.mean(len(committed_ids(r['v'])) for r in old):.1f})\n"
+          f"  plans committing a late asset: {n[True, False]} only one the frozen ledger "
+          f"holds, {n[False, True]} only an extra, {n[True, True]} both\n"
+          f"  PLAN-SUCCEEDS {photo.pct(statistics.mean(r['v'].plan_succeeds for r in rs))}; "
+          f"with late extras not counted {photo.pct(statistics.mean(spared))}; "
+          f"frozen ledgers {photo.pct(statistics.mean(r['v'].plan_succeeds for r in old))}")
 
 
 def by_image(run: dict) -> dict[str, list[bool]]:

@@ -128,3 +128,20 @@ def test_a_plan_commits_an_extra_when_a_committed_asset_is_rated_for_another_cas
 
     bare = mixed.facts(row, _plan(sc, [unrated[0].id]), sc)
     assert (bare["extras"], bare["treats"]) == (set(), "none")
+
+
+def test_a_late_asset_is_an_extra_or_one_the_frozen_ledger_holds():
+    sc = MIXED["SUN-00221/SURPLUS"]
+    own, extra, _ = mixed.split(sc)
+    row, by = {"scenario_id": sc.id, "arm": sc.arm}, sc.requirement.deadline_h
+
+    def one(assets, late):
+        return next(a.id for a in assets if a.arrives_by(by) != late)
+    for ids, want in (([one(own, False), one(extra, False)], (False, False)),
+                      ([one(own, True), one(extra, False)], (True, False)),
+                      ([one(own, False), one(extra, True)], (False, True)),
+                      ([one(own, True), one(extra, True)], (True, True))):
+        got = mixed.facts(row, _plan(sc, ids), sc)
+        assert (got["late_frozen"], got["late_extra"]) == want
+        assert (got["n_own"], got["n_extra"]) == (1, 1)
+        assert got["v"].passed("V2a") == (want == (False, False))

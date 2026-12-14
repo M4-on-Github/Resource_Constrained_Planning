@@ -40,6 +40,7 @@ import csv
 import json
 import math
 import pathlib
+import re
 import random
 import statistics
 import sys
@@ -77,6 +78,11 @@ REAL = REPO / "results/v014_all"    # November's, with the image
 SAT = ("SURPLUS", "SUFFICIENT")
 UNSAT = ("SCARCE", "INFEASIBLE")
 NEED = 0.05                         # plans: the change in PLAN-SUCCEEDS that would matter
+MID = (350, 600)                    # a band of plan lengths both runs fill
+NO_IMAGE = re.compile(                # a plan that may be saying it was shown no image
+    r"no (image|photo|photograph|picture|visual)|(image|photo|photograph|picture) (is|was|has) "
+    r"(not|n't)|without (an? |the )?(image|photo|photograph|visual)|not (been )?provided|"
+    r"cannot see|can't see|unable to (see|view)", re.I)
 SAME = ("seed", "domain_digest", "ledger_hash", "decoding", "dtype", "max_tokens", "task",
         "condition")
 
@@ -304,7 +310,42 @@ def plans(none_dir: pathlib.Path, real_dir: pathlib.Path) -> int:
     print(f"\nReading, {' and '.join(SAT)}: {100 * m:+.1f} points, 95% interval "
           f"{100 * (m - h):+.1f} to {100 * (m + h):+.1f}: {reading(m, h)} "
           f"(margin {100 * NEED:.0f} points)")
+    beyond(real, none, ("with", "without"))
     return 0
+
+
+def beyond(a: dict, b: dict, names: tuple[str, str]) -> None:
+    """What no reading covers, run `a` against run `b` on the same draws: the plans
+    that ask for more help, then what a plan passes in each run. Written after
+    the runs were scored, so it describes them and decides nothing."""
+    print(f"\nPlans that ask for more help (no reading covers this)\n"
+          f"  {'':<34}{'plans':>6}{names[0]:>10}{names[1]:>10}  change  95% interval")
+
+    def line(label, ks):
+        x, y, m, h = change({k: a[k]["v"].escalate for k in ks},
+                            {k: b[k]["v"].escalate for k in ks})
+        print(f"  {label:<34}{len(ks):>6}{pct(x):>10}{pct(y):>10}   {100 * m:+5.1f}  "
+              f"{100 * (m - h):+5.1f} to {100 * (m + h):+5.1f}")
+    groups = (("lists that can meet it", SAT), ("lists that cannot", UNSAT))
+    for label, arms in groups:
+        ks = [k for k in a if k[1] in arms]
+        line(label, ks)
+        line("  neither plan cut at the cap",
+             [k for k in ks if not (a[k]["truncated"] or b[k]["truncated"])])
+
+    print(f"\nWhat a plan passes, percent of plans (asks, mid: plans of {MID[0]} to "
+          f"{MID[1] - 1} tokens that ask for more help)\n  {'':<34}{'plans':>6}{'in list':>9}"
+          f"{'on time':>9}{'enough':>9}{'goal':>9}{'tokens':>8}{'asks, mid':>11}{'no image':>10}")
+    for label, arms in groups:
+        for name, run in zip(names, (a, b)):
+            rs = [r for k, r in run.items() if k[1] in arms]
+            mid = [r["v"].escalate for r in rs if MID[0] <= r["n_tokens"] < MID[1]]
+            print(f"  {label + ', ' + name:<34}{len(rs):>6}"
+                  + "".join(f"{pct(statistics.mean(r['v'].passed(c) for r in rs)):>9}"
+                            for c in ("V1", "V2a", "V3", "V5"))
+                  + f"{statistics.mean(r['n_tokens'] for r in rs):>8.0f}"
+                  f"{pct(statistics.mean(mid)) if mid else '-':>11}"
+                  f"{pct(statistics.mean(bool(NO_IMAGE.search(r['prose'])) for r in rs)):>10}")
 
 
 def main() -> int:
