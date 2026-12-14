@@ -316,6 +316,10 @@ def late(nov: dict, run: dict) -> None:
           f"  PLAN-SUCCEEDS {photo.pct(statistics.mean(r['v'].plan_succeeds for r in rs))}; "
           f"with late extras not counted {photo.pct(statistics.mean(spared))}; "
           f"frozen ledgers {photo.pct(statistics.mean(r['v'].plan_succeeds for r in old))}")
+    whole = [k for k, r in run.items() if k[1] in SAT and not r["truncated"]]
+    print(f"  the {len(whole)} draws whose mixed plan was not cut at the token cap: PLAN-SUCCEEDS "
+          f"{photo.pct(statistics.mean(run[k]['v'].plan_succeeds for k in whole))} mixed, "
+          f"{photo.pct(statistics.mean(nov[k]['v'].plan_succeeds for k in whole))} frozen")
 
 
 def by_image(run: dict) -> dict[str, list[bool]]:
